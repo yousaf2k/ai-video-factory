@@ -81,3 +81,17 @@ export function useUpdateDirectorContent(directorType: string, directorId: strin
     },
   });
 }
+
+// Hook to create a new director file (optionally inside a new category)
+export function useCreateDirector() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (args: { directorType: string; directorId: string; content: string }) =>
+      api.createDirector(args.directorType, args.directorId, args.content),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['director-tree'] });
+      queryClient.invalidateQueries({ queryKey: ['directors'] });
+    },
+  });
+}

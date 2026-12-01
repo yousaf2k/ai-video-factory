@@ -1,8 +1,8 @@
 /**
  * QueueItem component - Individual queue item card
+ * Dark-native styling: status accent stripe, translucent badges, compact meta.
  */
 import React, { useState } from 'react';
-import { Progress } from '../ui/progress';
 import { QueueItem as QueueItemType, QueueItemStatus, GenerationType } from '../../types';
 import {
   Clock,
@@ -10,7 +10,6 @@ import {
   Check,
   X,
   GripVertical,
-  MoreVertical,
   StopCircle,
   RotateCw,
   Pause
@@ -47,7 +46,7 @@ export function QueueItem({ item, isSelected, onSelect, onCancel, onRequeue, onF
       case QueueItemStatus.QUEUED:
         return <Clock className="w-4 h-4 text-muted-foreground/80" />;
       case QueueItemStatus.ACTIVE:
-        return <Play className="w-4 h-4 text-blue-500" />;
+        return <Play className="w-4 h-4 text-blue-400" />;
       case QueueItemStatus.COMPLETED:
         return <Check className="w-4 h-4 text-green-500" />;
       case QueueItemStatus.CANCELLED:
@@ -61,20 +60,21 @@ export function QueueItem({ item, isSelected, onSelect, onCancel, onRequeue, onF
     }
   };
 
-  const getStatusBadge = () => {
+  /** Colored left accent stripe conveying status at a glance */
+  const getStatusAccent = () => {
     switch (item.status) {
       case QueueItemStatus.ACTIVE:
-        return 'border-blue-500/40 bg-blue-500/5 shadow-sm shadow-blue-500/10';
+        return 'border-l-blue-500';
       case QueueItemStatus.COMPLETED:
-        return 'border-green-500/30 bg-green-500/5 opacity-90';
+        return 'border-l-green-500';
       case QueueItemStatus.CANCELLED:
-        return 'border-gray-300 bg-muted/30 opacity-70';
+        return 'border-l-gray-600';
       case QueueItemStatus.FAILED:
-        return 'border-destructive/30 bg-destructive/5';
+        return 'border-l-red-500';
       case QueueItemStatus.PAUSED:
-        return 'border-yellow-500/30 bg-yellow-500/5';
+        return 'border-l-yellow-500';
       default:
-        return 'border-gray-200/80 hover:border-gray-300/80';
+        return 'border-l-border';
     }
   };
 
@@ -109,28 +109,29 @@ export function QueueItem({ item, isSelected, onSelect, onCancel, onRequeue, onF
     }
   };
 
+  /** Dark-native translucent badge tints (light pastels wash out on dark) */
   const getGenerationTypeColor = () => {
     switch (item.generation_type) {
       case GenerationType.IMAGE:
       case GenerationType.THEN_IMAGE:
       case GenerationType.NOW_IMAGE:
       case GenerationType.ASSET_IMAGE:
-        return 'bg-purple-100 text-purple-700';
+        return 'bg-purple-500/10 text-purple-300 border-purple-500/25';
       case GenerationType.VIDEO:
       case GenerationType.MEETING_VIDEO:
       case GenerationType.DEPARTURE_VIDEO:
       case GenerationType.ASSET_VIDEO:
-        return 'bg-blue-100 text-blue-700';
+        return 'bg-blue-500/10 text-blue-300 border-blue-500/25';
       case GenerationType.NARRATION:
-        return 'bg-green-100 text-green-700';
+        return 'bg-emerald-500/10 text-emerald-300 border-emerald-500/25';
       case GenerationType.BACKGROUND:
-        return 'bg-orange-100 text-orange-700';
+        return 'bg-orange-500/10 text-orange-300 border-orange-500/25';
       case GenerationType.SOUNDFX:
-        return 'bg-yellow-100 text-yellow-700';
+        return 'bg-yellow-500/10 text-yellow-300 border-yellow-500/25';
       case GenerationType.MUSIC:
-        return 'bg-fuchsia-100 text-fuchsia-700';
+        return 'bg-fuchsia-500/10 text-fuchsia-300 border-fuchsia-500/25';
       default:
-        return 'bg-gray-100 text-gray-700';
+        return 'bg-muted/40 text-muted-foreground border-border/60';
     }
   };
 
@@ -138,11 +139,19 @@ export function QueueItem({ item, isSelected, onSelect, onCancel, onRequeue, onF
   const canRequeue = item.status === QueueItemStatus.FAILED || item.status === QueueItemStatus.CANCELLED;
   const canForceStart = [QueueItemStatus.QUEUED, QueueItemStatus.FAILED, QueueItemStatus.CANCELLED, QueueItemStatus.PAUSED].includes(item.status);
 
-  const formatDateTime = (dateStr?: string) => {
+  const formatTime = (dateStr?: string) => {
+    if (!dateStr) return null;
+    try {
+      return new Date(dateStr).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    } catch (e) {
+      return null;
+    }
+  };
+
+  const formatFullDate = (dateStr?: string) => {
     if (!dateStr) return 'N/A';
     try {
-      const date = new Date(dateStr);
-      return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      return new Date(dateStr).toLocaleString();
     } catch (e) {
       return 'N/A';
     }
@@ -153,9 +162,8 @@ export function QueueItem({ item, isSelected, onSelect, onCancel, onRequeue, onF
     try {
       const start = new Date(item.started_at).getTime();
       const end = new Date(item.completed_at).getTime();
-      const diffMs = end - start;
-      const diffSec = Math.floor(diffMs / 1000);
-      if (diffSec < 0) return '0s';
+      const diffSec = Math.floor((end - start) / 1000);
+      if (diffSec < 0) return null;
       const minutes = Math.floor(diffSec / 60);
       const seconds = diffSec % 60;
       return minutes > 0 ? `${minutes}m ${seconds}s` : `${seconds}s`;
@@ -164,22 +172,27 @@ export function QueueItem({ item, isSelected, onSelect, onCancel, onRequeue, onF
     }
   };
 
+  const created = formatTime(item.created_at);
+  const started = formatTime(item.started_at);
+  const ended = formatTime(item.completed_at);
+  const duration = getDuration();
+
   return (
     <div
       className={`
-        relative bg-card/40 backdrop-blur-sm rounded-2xl border border-border shadow-sm hover:shadow-md hover:bg-card/60 hover:-translate-y-0.5 transition-all duration-200
-        ${isSelected ? 'ring-2 ring-primary border-primary' : getStatusBadge()}
+        relative bg-card/40 backdrop-blur-sm rounded-xl border border-border/60 border-l-[3px] shadow-sm hover:shadow-md hover:bg-card/60 hover:-translate-y-0.5 transition-all duration-200
+        ${isSelected ? 'ring-2 ring-primary border-primary' : `${getStatusAccent()} hover:border-border/80`}
         ${isDragging ? 'opacity-50 shadow-lg' : ''}
       `}
     >
-      <div className="flex items-center gap-3 p-4">
+      <div className="flex items-center gap-2.5 px-3 py-2.5">
         {/* Drag handle */}
         <div
-          className="cursor-grab active:cursor-grabbing text-muted-foreground/80 hover:text-gray-600"
+          className="cursor-grab active:cursor-grabbing text-muted-foreground/60 hover:text-muted-foreground"
           {...dragAttributes}
           {...dragListeners}
         >
-          <GripVertical className="w-5 h-5" />
+          <GripVertical className="w-4.5 h-4.5" />
         </div>
 
         {/* Checkbox */}
@@ -188,19 +201,66 @@ export function QueueItem({ item, isSelected, onSelect, onCancel, onRequeue, onF
             type="checkbox"
             checked={isSelected}
             onChange={() => onSelect(item.item_id)}
-            className="w-4 h-4 rounded border-gray-300 text-primary focus:ring-primary"
+            className="w-4 h-4 rounded border-gray-600 bg-card text-primary focus:ring-primary cursor-pointer"
           />
         )}
 
         {/* Status icon */}
-        <div className="flex-shrink-0">
+        <div className="flex-shrink-0 w-5 flex justify-center">
           {getStatusIcon()}
         </div>
 
+        {/* Action buttons — always rendered (invisible but spaced when not
+            applicable) so every card has the same layout */}
+        {onCancel && (
+          <button
+            onClick={() => onCancel(item.item_id)}
+            disabled={!canCancel}
+            title={canCancel ? "Cancel generation" : "Cannot cancel this item"}
+            className={`flex-shrink-0 p-1 rounded-lg transition-all border border-transparent ${
+              canCancel
+                ? 'text-muted-foreground/70 hover:text-red-500 hover:bg-red-500/10 hover:border-red-500/25'
+                : 'opacity-0 pointer-events-none'
+            }`}
+          >
+            <StopCircle className="w-4.5 h-4.5" />
+          </button>
+        )}
+
+        {onForceStart && (
+          <button
+            onClick={() => onForceStart(item.item_id)}
+            disabled={!canForceStart}
+            title={canForceStart ? "Force Start immediately" : "Cannot force start this item"}
+            className={`flex-shrink-0 p-1 rounded-lg transition-all border border-transparent ${
+              canForceStart
+                ? 'text-muted-foreground/70 hover:text-orange-500 hover:bg-orange-500/10 hover:border-orange-500/25'
+                : 'opacity-0 pointer-events-none'
+            }`}
+          >
+            <Play className="w-4.5 h-4.5 text-orange-500" />
+          </button>
+        )}
+
+        {onRequeue && (
+          <button
+            onClick={() => onRequeue(item.item_id)}
+            disabled={!canRequeue}
+            title={canRequeue ? "Requeue generation" : "Cannot requeue this item"}
+            className={`flex-shrink-0 p-1 rounded-lg transition-all border border-transparent ${
+              canRequeue
+                ? 'text-muted-foreground/70 hover:text-blue-500 hover:bg-blue-500/10 hover:border-blue-500/25'
+                : 'opacity-0 pointer-events-none'
+            }`}
+          >
+            <RotateCw className="w-4.5 h-4.5" />
+          </button>
+        )}
+
         {/* Thumbnail (if available) */}
         {item.shot_index && item.project_id && (
-          <div 
-            className="flex-shrink-0 w-12 h-12 rounded bg-muted overflow-hidden cursor-pointer hover:ring-2 hover:ring-primary transition-all bg-black/20"
+          <div
+            className="flex-shrink-0 w-12 h-12 rounded-lg bg-muted overflow-hidden cursor-pointer hover:ring-2 hover:ring-primary transition-all bg-black/20"
             onClick={() => onImageClick?.(item.item_id)}
             title="View Fullscreen"
           >
@@ -217,118 +277,90 @@ export function QueueItem({ item, isSelected, onSelect, onCancel, onRequeue, onF
 
         {/* Content */}
         <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 mb-1">
-            {/* Project title */}
-            <span className="font-medium text-sm text-foreground truncate">
-              {item.project_title || item.project_id}
-            </span>
-
-            {/* Shot index */}
+          <div className="flex items-center gap-2 mb-0.5 min-w-0">
+            {/* Shot number — the identity of the item */}
             {item.shot_index && (
-              <span className="text-xs text-muted-foreground">
+              <span className="text-sm font-semibold text-foreground tabular-nums shrink-0">
                 Shot {item.shot_index}
               </span>
             )}
 
             {/* Generation type badge */}
-            <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${getGenerationTypeColor()}`}>
+            <span className={`px-1.5 py-px rounded border text-[10px] font-medium shrink-0 ${getGenerationTypeColor()}`}>
               {getGenerationTypeLabel()}
             </span>
 
             {/* FLFI2V badge */}
             {item.is_flfi2v && (
-              <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-pink-100 text-pink-700">
+              <span className="px-1.5 py-px rounded border text-[10px] font-medium bg-pink-500/10 text-pink-300 border-pink-500/25 shrink-0">
                 FLFI2V
               </span>
             )}
+
+            {/* Project title — muted, truncates; the shot is the identity */}
+            <span
+              className="text-xs text-muted-foreground truncate min-w-0"
+              title={item.project_title || item.project_id}
+            >
+              {item.project_title || item.project_id}
+            </span>
           </div>
 
           {/* Scene and character info */}
           {(item.scene_name || item.character_name) && (
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              {item.scene_name && <span>{item.scene_name}</span>}
-              {item.character_name && <span>• {item.character_name}</span>}
+            <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground/80 mb-0.5">
+              {item.scene_name && <span className="truncate">{item.scene_name}</span>}
+              {item.character_name && <span className="truncate">· {item.character_name}</span>}
             </div>
           )}
 
-          {/* Time and Duration Details */}
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-[11px] text-muted-foreground/80">
-            <span title={`Created: ${item.created_at ? new Date(item.created_at).toLocaleString() : 'N/A'}`}>
-              Created: {formatDateTime(item.created_at)}
-            </span>
-            {item.started_at && (
-              <span title={`Started: ${new Date(item.started_at).toLocaleString()}`}>
-                • Started: {formatDateTime(item.started_at)}
+          {/* Compact time meta — full dates on hover */}
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] text-muted-foreground/70 tabular-nums">
+            {created && (
+              <span title={`Created: ${formatFullDate(item.created_at)}`}>
+                created {created}
               </span>
             )}
-            {item.completed_at && (
-              <span title={`Ended: ${new Date(item.completed_at).toLocaleString()}`}>
-                • Ended: {formatDateTime(item.completed_at)}
+            {started && (
+              <span title={`Started: ${formatFullDate(item.started_at)}`}>
+                started {started}
               </span>
             )}
-            {getDuration() && (
-              <span className="text-blue-500 font-medium" title="Total generation time">
-                • Duration: {getDuration()}
+            {ended && (
+              <span title={`Ended: ${formatFullDate(item.completed_at)}`}>
+                ended {ended}
+              </span>
+            )}
+            {duration && (
+              <span className="text-blue-400 font-medium" title="Total generation time">
+                {duration}
               </span>
             )}
           </div>
 
           {/* Error message */}
           {item.status === QueueItemStatus.FAILED && item.error_message && (
-            <div className="mt-2 text-xs text-red-600 bg-red-50/80 border border-red-100/50 px-2.5 py-1.5 rounded-lg font-medium">
+            <div className="mt-1.5 text-xs text-red-400 bg-red-500/10 border border-red-500/20 px-2 py-1 rounded-md font-medium">
               {item.error_message}
             </div>
           )}
 
           {/* Progress bar (for active items) */}
           {item.status === QueueItemStatus.ACTIVE && (
-            <div className="mt-2">
-              <div className="flex items-center justify-between text-xs text-muted-foreground mb-1">
-                <span>Generating...</span>
-                <span>{item.progress}%</span>
+            <div className="mt-1.5">
+              <div className="flex items-center justify-between text-[10px] text-muted-foreground mb-0.5">
+                <span className="text-blue-400 font-medium">Generating…</span>
+                <span className="tabular-nums">{item.progress}%</span>
               </div>
-              <div className="w-full bg-muted rounded-full h-1.5">
+              <div className="w-full bg-muted rounded-full h-1">
                 <div
-                  className="bg-blue-500 h-1.5 rounded-full transition-all duration-300"
+                  className="bg-blue-500 h-1 rounded-full transition-all duration-300"
                   style={{ width: `${item.progress}%` }}
                 />
               </div>
             </div>
           )}
         </div>
-
-        {/* Cancel button */}
-        {canCancel && onCancel && (
-          <button
-            onClick={() => onCancel(item.item_id)}
-            className="flex-shrink-0 p-1.5 text-muted-foreground/80 hover:text-red-600 hover:bg-red-500/10 rounded-xl transition-all hover:scale-105 border border-transparent hover:border-red-100"
-            title="Cancel generation"
-          >
-            <StopCircle className="w-5 h-5" />
-          </button>
-        )}
-
-        {/* Force Start button */}
-        {canForceStart && onForceStart && (
-          <button
-            onClick={() => onForceStart(item.item_id)}
-            className="flex-shrink-0 p-1.5 text-muted-foreground/80 hover:text-orange-600 hover:bg-orange-500/10 rounded-xl transition-all hover:scale-105 border border-transparent hover:border-orange-100"
-            title="Force Start immediately"
-          >
-            <Play className="w-5 h-5 text-orange-500" />
-          </button>
-        )}
-
-        {/* Requeue button */}
-        {canRequeue && onRequeue && (
-          <button
-            onClick={() => onRequeue(item.item_id)}
-            className="flex-shrink-0 p-1.5 text-muted-foreground/80 hover:text-blue-600 hover:bg-blue-500/10 rounded-xl transition-all hover:scale-105 border border-transparent hover:border-blue-100"
-            title="Requeue generation"
-          >
-            <RotateCw className="w-5 h-5" />
-          </button>
-        )}
       </div>
     </div>
   );

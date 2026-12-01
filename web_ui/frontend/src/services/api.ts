@@ -707,6 +707,15 @@ class ApiClient {
     return response.data;
   }
 
+  async createDirector(directorType: string, directorId: string, content: string): Promise<any> {
+    const response = await this.client.post('/api/config/directors', {
+      director_type: directorType,
+      director_id: directorId,
+      content,
+    });
+    return response.data;
+  }
+
   // Workflows
   async listWorkflows(): Promise<Record<string, any[]>> {
     const response = await this.client.get<Record<string, any[]>>('/api/config/workflows');

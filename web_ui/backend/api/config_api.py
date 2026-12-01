@@ -225,6 +225,13 @@ class UpdateDirectorRequest(BaseModel):
     content: str
 
 
+class CreateDirectorRequest(BaseModel):
+    """Request to create a new director prompt file"""
+    director_type: str
+    director_id: str
+    content: str = ""
+
+
 class UpdateWorkflowRequest(BaseModel):
     """Request to update a workflow JSON file"""
     content: str
@@ -604,6 +611,22 @@ async def update_director_content(director_type: str, director_id: str, request:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.error(f"Error updating director content: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/directors")
+async def create_director(request: CreateDirectorRequest):
+    """Create a new director prompt file (refuses to overwrite an existing one)"""
+    try:
+        loader = get_director_loader()
+        loader.create_prompt(request.director_type, request.director_id, request.content)
+        return {"status": "success", "message": f"Director {request.director_id} created"}
+    except FileExistsError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"Error creating director: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 

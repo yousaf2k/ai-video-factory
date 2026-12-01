@@ -174,20 +174,37 @@ export function EditorLayout({ projectId }: EditorLayoutProps) {
 
       if (project.story && project.story.scenes) {
         project.story.scenes.forEach((scene: any, index: number) => {
-          if (scene.narration_path) {
-            newClips.push({
-              id: `a-scene-${index}`,
-              trackId: 'a1',
-              type: 'audio',
-              name: `Narration Scene ${index + 1}`,
-              url: `${process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000'}/api/projects/${id}/narration/${scene.narration_path.split(/[\\/]/).pop()}`,
-              startAt: currentAudioTime,
-              duration: scene.scene_duration || 5,
-              sourceStart: 0,
-              sourceDuration: scene.scene_duration || 5
-            });
-            currentAudioTime += (scene.scene_duration || 5);
+          if (!scene.narration_path) return;
+          // Anchor narration at its scene's timeline span (the same span scene
+          // music uses) so each scene's narration plays during that scene's
+          // time — never stacked after the previous narration, and never
+          // bleeding into a scene that has no narration of its own.
+          // Scenes without shots fall back to sequential placement.
+          const sceneShots = (project.shots || []).filter((s: Shot) => s.scene_id === scene.scene_id);
+          const spans = sceneShots
+            .map((s: Shot) => shotSpans.get(s.index))
+            .filter(Boolean) as { start: number; end: number }[];
+          let narrationStart: number;
+          let narrationDuration: number;
+          if (spans.length) {
+            narrationStart = Math.min(...spans.map(s => s.start));
+            narrationDuration = Math.max(...spans.map(s => s.end)) - narrationStart;
+          } else {
+            narrationStart = currentAudioTime;
+            narrationDuration = scene.scene_duration || 5;
           }
+          newClips.push({
+            id: `a-scene-${index}`,
+            trackId: 'a1',
+            type: 'audio',
+            name: `Narration Scene ${index + 1}`,
+            url: `${process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000'}/api/projects/${id}/narration/${scene.narration_path.split(/[\\/]/).pop()}`,
+            startAt: narrationStart,
+            duration: narrationDuration,
+            sourceStart: 0,
+            sourceDuration: narrationDuration
+          });
+          currentAudioTime += narrationDuration;
         });
       }
 

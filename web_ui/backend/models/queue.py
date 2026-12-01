@@ -101,6 +101,23 @@ class QueueItem(BaseModel):
         use_enum_values = False
 
 
+class QueueEtaBreakdown(BaseModel):
+    """Per-category ETA breakdown (images, videos, and other generation kinds)"""
+    category: str = Field(..., description="ETA category (image, video, narration, soundfx, music)")
+    count: int = Field(..., description="Pending items in this category")
+    avg_seconds: float = Field(..., description="Estimated seconds per item (median of past durations)")
+    estimated_seconds: float = Field(..., description="Total estimated seconds for this category")
+    samples: int = Field(..., description="Number of history samples backing the estimate")
+
+
+class QueueEta(BaseModel):
+    """Estimated time to finish the pending queue, learned from past generation durations"""
+    estimated_seconds: float = Field(default=0.0, description="Total estimated remaining seconds (concurrency-adjusted)")
+    has_history: bool = Field(default=False, description="Whether any duration history has been recorded")
+    unestimated: int = Field(default=0, description="Pending items whose category has no recorded durations yet")
+    breakdown: List[QueueEtaBreakdown] = Field(default_factory=list, description="Per-category breakdown")
+
+
 class QueueStatistics(BaseModel):
     """Aggregated queue statistics"""
     total: int = Field(..., description="Total items in queue")
@@ -120,6 +137,9 @@ class QueueStatistics(BaseModel):
 
     # Project counts
     total_projects: int = Field(default=0, description="Number of unique projects in queue")
+
+    # ETA for the pending queue (None when nothing is queued/active)
+    eta: Optional[QueueEta] = Field(default=None, description="Estimated time to complete the pending queue")
 
     class Config:
         use_enum_values = False

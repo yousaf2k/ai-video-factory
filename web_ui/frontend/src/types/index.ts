@@ -676,6 +676,21 @@ export interface QueueItem {
   asset_folder?: string;
 }
 
+export interface QueueEtaBreakdown {
+  category: string; // image | video | narration | soundfx | music | other
+  count: number;
+  avg_seconds: number;
+  estimated_seconds: number;
+  samples: number;
+}
+
+export interface QueueEta {
+  estimated_seconds: number;
+  has_history: boolean;
+  unestimated: number;
+  breakdown: QueueEtaBreakdown[];
+}
+
 export interface QueueStatistics {
   total: number;
   queued: number;
@@ -690,6 +705,7 @@ export interface QueueStatistics {
   narrations: number;
   backgrounds: number;
   total_projects: number;
+  eta?: QueueEta | null;
 }
 
 export type ViewMode = 'flat' | 'grouped';
