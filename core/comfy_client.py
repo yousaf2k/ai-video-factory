@@ -8,6 +8,12 @@ from core.logger_config import get_logger
 # Use a project to pool TCP connections and prevent socket exhaustion (WinError 10055)
 http_session = requests.Session()
 
+# One stable client id per process, shared by prompt submission AND the WS
+# progress listener. Newer ComfyUI builds target executing/progress events to
+# the socket of the client that submitted the prompt — a listener with a
+# different random id never receives them, leaving every progress bar at 0%.
+CLIENT_ID = str(uuid.uuid4())
+
 # Get logger for ComfyUI API operations
 logger = get_logger(__name__)
 
@@ -299,7 +305,7 @@ def submit(workflow):
     """
     payload = {
         "prompt": workflow,
-        "client_id": str(uuid.uuid4())
+        "client_id": CLIENT_ID
     }
 
     r = http_session.post(
@@ -316,6 +322,38 @@ def submit(workflow):
     prompt_id = result.get('prompt_id')
     logger.info(f"Workflow submitted: prompt_id={prompt_id}")
     return result
+
+
+def is_prompt_reattachable(prompt_id: str) -> bool:
+    """
+    True if it is safe to re-attach and wait on this prompt:
+    - still running or pending in the ComfyUI queue, OR
+    - finished successfully in history (with outputs).
+
+    Cancelled/failed prompts remain in history with an error status —
+    re-attaching to those would instantly fail the caller, so they are
+    treated as NOT reattachable and the caller should submit fresh.
+    """
+    try:
+        h_resp = http_session.get(f"{config.COMFY_URL}/history/{prompt_id}", timeout=5)
+        if h_resp.status_code == 200:
+            history = h_resp.json()
+            if prompt_id in history:
+                entry = history.get(prompt_id) or {}
+                status = entry.get('status') or {}
+                outputs = entry.get('outputs') or {}
+                return status.get('status_str') == 'success' and bool(outputs)
+
+        q_resp = http_session.get(f"{config.COMFY_URL}/queue", timeout=5)
+        if q_resp.status_code == 200:
+            q_data = q_resp.json()
+            for q_item in q_data.get("queue_running", []) + q_data.get("queue_pending", []):
+                if len(q_item) > 1 and q_item[1] == prompt_id:
+                    return True
+        return False
+    except Exception as e:
+        logger.warning(f"is_prompt_reattachable({prompt_id}) check failed: {e}")
+        return False
 
 
 def interrupt_generation():
@@ -364,9 +402,10 @@ async def async_wait_for_prompt_completion_with_progress(prompt_id, progress_cal
     import time
     from core.comfy_client import wait_for_prompt_completion, http_session
 
-    # Convert http://... to ws://...
+    # Convert http://... to ws://... — must present the SAME client id the
+    # prompt was submitted with, or ComfyUI won't route progress to us
     parsed_url = urlparse(config.COMFY_URL)
-    ws_url = f"ws://{parsed_url.netloc}/ws?clientId={str(uuid.uuid4())}"
+    ws_url = f"ws://{parsed_url.netloc}/ws?clientId={CLIENT_ID}"
 
     # First, check if it's already in history (fast execution)
     for attempt in range(2): # Try twice with a tiny delay
@@ -447,11 +486,21 @@ async def async_wait_for_prompt_completion_with_progress(prompt_id, progress_cal
 
                     try:
                         message_raw = await asyncio.wait_for(websocket.recv(), timeout=2.0)
-                        message = json.loads(message_raw)
-                        
+
+                        # ComfyUI broadcasts binary frames alongside JSON (latent
+                        # previews, 0x01-prefixed). Decoding them as JSON used to
+                        # raise and kill this whole listener, silently degrading
+                        # every generation to no-progress polling — skip them.
+                        if isinstance(message_raw, (bytes, bytearray)):
+                            continue
+                        try:
+                            message = json.loads(message_raw)
+                        except (ValueError, TypeError):
+                            logger.debug(f"Skipping non-JSON WS frame: {str(message_raw)[:80]}")
+                            continue
+
                         msg_type = message.get("type")
                         data = message.get("data", {})
-                        
 
 
                         if msg_type == "executing":
@@ -475,8 +524,9 @@ async def async_wait_for_prompt_completion_with_progress(prompt_id, progress_cal
                                         logger.info(f"Prompt {prompt_id} started executing")
                                         our_prompt_is_executing = True
                                         execution_start_time = time.time()
-                            else:
-                                our_prompt_is_executing = False
+                            # Other prompts' executing events (we share one client
+                            # id across concurrent submissions) must not reset
+                            # our own execution tracking
 
                         elif msg_type == "progress":
                             # Progress messages in newer ComfyUI versions include prompt_id

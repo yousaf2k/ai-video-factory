@@ -4592,29 +4592,22 @@ class GenerationService:
                 except (TypeError, ValueError):
                     pass
 
-            # DEEP RESUME CHECK
+            # DEEP RESUME CHECK — only re-attach to prompts that are still
+            # running/pending, or finished successfully in history. Cancelled
+            # renders sit in history with an error status; re-attaching to one
+            # would instantly fail the item again (reported as: cancel-all →
+            # requeue → first item fails, next starts).
             skip_submit = False
             if existing_prompt_id:
-                logger.info(f"Deep Resume: Attempting to reconnect to ComfyUI video prompt '{existing_prompt_id}'")
+                logger.info(f"Deep Resume: Checking ComfyUI video prompt '{existing_prompt_id}'")
                 try:
-                    from core.comfy_client import http_session
-                    h_resp = http_session.get(f"{config.COMFY_URL}/history/{existing_prompt_id}", timeout=5)
-                    q_resp = http_session.get(f"{config.COMFY_URL}/queue", timeout=5)
-                    is_valid = False
-                    if h_resp.status_code == 200 and existing_prompt_id in h_resp.json():
-                        is_valid = True
-                    elif q_resp.status_code == 200:
-                        q_data = q_resp.json()
-                        for q_item in q_data.get("queue_running", []) + q_data.get("queue_pending", []):
-                            if len(q_item) > 1 and q_item[1] == existing_prompt_id:
-                                is_valid = True
-                                break
-                    if is_valid:
-                        logger.info(f"Deep Resume: Prompt '{existing_prompt_id}' is still active! Re-attaching...")
+                    from core.comfy_client import is_prompt_reattachable
+                    if is_prompt_reattachable(existing_prompt_id):
+                        logger.info(f"Deep Resume: Prompt '{existing_prompt_id}' is still active or succeeded. Re-attaching...")
                         prompt_id = existing_prompt_id
                         skip_submit = True
                     else:
-                        logger.info(f"Deep Resume: Prompt '{existing_prompt_id}' not found. Submitting new generation.")
+                        logger.info(f"Deep Resume: Prompt '{existing_prompt_id}' not usable (cancelled/failed/gone). Submitting new generation.")
                 except Exception as e:
                     logger.warning(f"Deep Resume validation failed: {e}. Submitting new generation.")
 

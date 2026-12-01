@@ -51,6 +51,11 @@ _I2VA_BASE_INCLUDES = {"base/base_shots_standard", "base_shots_standard"}
 # Directories holding shared/base component files (not selectable as run directors)
 BASE_DIR_NAMES = {"base", "common", "cameras", "contexts", "styles", "soundfx", "videoprompt"}
 
+# Valid segment for a NEW director id created from the Web UI (category or
+# name): safe as a filesystem name and never mistaken for a base/component
+# file (those start with "_" or ".")
+_CREATE_NAME_PATTERN = re.compile(r'^[A-Za-z0-9][A-Za-z0-9 _-]*$')
+
 
 class DirectorLoader:
     """Load and manage director system prompts from the directors folder."""
@@ -500,6 +505,56 @@ class DirectorLoader:
             f.write(content)
 
         logger.info(f"Saved director prompt: {director_file}")
+
+    def create_prompt(self, director_type: str, director_name: str, content: str) -> Path:
+        """
+        Create a new director prompt file.
+
+        Unlike save_prompt this refuses to overwrite an existing file and
+        rejects names that would not be runnable directors: leading
+        underscore/dot marks base/component files, ".." segments escape the
+        type root (also caught by _resolve_director_file).
+
+        Args:
+            director_type: Type of director ('story', 'shots')
+            director_name: Name of the new director; may be nested to place it
+                inside a (new or existing) category, e.g. "mycategory/my_director"
+            content: Initial prompt content
+
+        Returns:
+            Path of the created file
+
+        Raises:
+            ValueError: If the type or any name segment is invalid
+            FileExistsError: If the director file already exists
+        """
+        if director_type not in DIRECTOR_TYPES:
+            raise ValueError(f"Unknown director type: {director_type}. Must be one of: {list(DIRECTOR_TYPES.keys())}")
+
+        name = (director_name or "").strip().replace("\\", "/").strip("/")
+        segments = [s.strip() for s in name.split("/") if s.strip()]
+        if not segments:
+            raise ValueError("Director name is required")
+        for segment in segments:
+            if not _CREATE_NAME_PATTERN.match(segment):
+                raise ValueError(
+                    f"Invalid director name segment: '{segment}'. Use letters, numbers, "
+                    f"spaces, '-' or '_' (no leading underscore — that marks base files)."
+                )
+
+        director_id = "/".join(segments)
+        director_file = self._resolve_director_file(director_type, director_id)
+
+        if director_file.exists():
+            raise FileExistsError(f"Director already exists: {director_id}")
+
+        director_file.parent.mkdir(parents=True, exist_ok=True)
+
+        with open(director_file, 'w', encoding='utf-8') as f:
+            f.write(content)
+
+        logger.info(f"Created new director prompt: {director_file}")
+        return director_file
 
     def format_prompt(self, director_type: str, user_input: str, director_name: str = "default",
                       base_override: Optional[str] = None) -> str:

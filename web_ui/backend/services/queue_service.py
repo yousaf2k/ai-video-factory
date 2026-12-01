@@ -4,6 +4,7 @@ Queue Service - Centralized queue management for all generation tasks
 import asyncio
 import json
 import os
+import statistics
 import threading
 from datetime import datetime
 from typing import List, Optional, Dict, Set
@@ -14,14 +15,50 @@ import logging
 from web_ui.backend.models.queue import (
     QueueItem,
     QueueStatistics,
+    QueueEta,
+    QueueEtaBreakdown,
     QueueItemStatus,
     GenerationType,
     ReorderRequest,
     PriorityUpdateRequest
 )
+from web_ui.backend.services.keep_awake import keep_awake
 from web_ui.backend.websocket.manager import manager
 
 logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# ETA estimation: past generation durations are recorded per category so the
+# remaining time for queued/active items can be estimated from history.
+# Categories mirror the processor's routing (images, videos, and the other
+# generation kinds) — durations differ enough per kind that a single average
+# would be badly wrong (a video render vs a narration is minutes vs seconds).
+# ---------------------------------------------------------------------------
+_ETA_IMAGE_TYPES = [
+    GenerationType.IMAGE, GenerationType.THEN_IMAGE, GenerationType.NOW_IMAGE,
+    GenerationType.CHARACTER_IMAGE, GenerationType.PROP_IMAGE,
+    GenerationType.ASSET_IMAGE, GenerationType.BACKGROUND, GenerationType.THUMBNAIL,
+]
+_ETA_VIDEO_TYPES = [
+    GenerationType.VIDEO, GenerationType.MEETING_VIDEO,
+    GenerationType.DEPARTURE_VIDEO, GenerationType.ASSET_VIDEO,
+]
+
+
+def _eta_category(generation_type: GenerationType) -> str:
+    """Map a generation type to its ETA history category."""
+    if generation_type in _ETA_IMAGE_TYPES:
+        return "image"
+    if generation_type in _ETA_VIDEO_TYPES:
+        return "video"
+    if generation_type == GenerationType.NARRATION:
+        return "narration"
+    if generation_type == GenerationType.SOUNDFX:
+        return "soundfx"
+    if generation_type == GenerationType.MUSIC:
+        return "music"
+    return "other"
 
 
 class QueueService:
@@ -31,6 +68,12 @@ class QueueService:
     Replaces GenerationService's in-memory queue with a persistent,
     cross-project queue system with real-time updates.
     """
+
+    # Past-durations kept per ETA category (FIFO, newest kept)
+    HISTORY_MAX_SAMPLES = 20
+    # Durations longer than this are treated as garbage (e.g. the machine was
+    # suspended mid-generation) and not recorded
+    MAX_RECORDED_DURATION = 4 * 3600
 
     def __init__(self, persistence_path: str = None):
         """
@@ -44,6 +87,10 @@ class QueueService:
         self._queue_lock = threading.RLock()
         self._is_paused = False
         self._pause_lock = threading.Lock()
+
+        # Past generation durations per ETA category (seconds), used for the
+        # queue ETA estimate. Persisted alongside the queue.
+        self._generation_history: Dict[str, List[float]] = {}
 
         # Persistence
         if persistence_path is None:
@@ -60,6 +107,7 @@ class QueueService:
 
         # Load persisted state on startup
         self._load_queue()
+        self._update_keep_awake()
 
         # Start persistence task (save every 30 seconds)
         self._start_persistence_task()
@@ -81,6 +129,15 @@ class QueueService:
                 # Restore pause state
                 self._is_paused = data.get('is_paused', False)
 
+                # Restore generation duration history (tolerate missing/old files)
+                history = data.get('generation_history', {})
+                if isinstance(history, dict):
+                    self._generation_history = {
+                        str(k): [float(s) for s in v
+                                 if isinstance(s, (int, float)) and 0 < s <= self.MAX_RECORDED_DURATION][:self.HISTORY_MAX_SAMPLES]
+                        for k, v in history.items() if isinstance(v, list)
+                    }
+
                 # Clean up completed/cancelled/failed items on startup
                 # (keep them for statistics but don't reprocess)
                 for item in self._queue:
@@ -95,8 +152,24 @@ class QueueService:
             logger.error(f"Error loading queue state: {e}")
             self._queue = []
 
+    def _update_keep_awake(self):
+        """Keep the OS awake while items are queued or actively generating.
+
+        Hooked into _save_queue (called after every queue mutation), so any
+        status change — add, complete, cancel, clear — re-evaluates it.
+        """
+        pending = any(
+            item.status in (QueueItemStatus.QUEUED, QueueItemStatus.ACTIVE)
+            for item in self._queue
+        )
+        try:
+            keep_awake.set_enabled(pending)
+        except Exception as e:
+            logger.warning(f"Could not update keep-awake state: {e}")
+
     def _save_queue(self):
         """Save queue state to persistence file"""
+        self._update_keep_awake()
         try:
             with self._persistence_lock:
                 # Convert QueueItems to dicts for JSON serialization
@@ -105,6 +178,7 @@ class QueueService:
                 data = {
                     'queue': queue_data,
                     'is_paused': self._is_paused,
+                    'generation_history': self._generation_history,
                     'saved_at': datetime.utcnow().isoformat()
                 }
 
@@ -359,6 +433,7 @@ class QueueService:
                     item.status = QueueItemStatus.COMPLETED
                     item.completed_at = datetime.utcnow()
                     item.progress = progress
+                    self._record_duration(item)
                     self._save_queue()
 
                     manager.broadcast_sync('global', {
@@ -532,6 +607,10 @@ class QueueService:
                     item.error_message = None
                     item.started_at = None
                     item.completed_at = None
+                    # Drop the stale ComfyUI prompt id — a cancelled/failed
+                    # render is error state in ComfyUI history, and re-attaching
+                    # to it would instantly fail the item again
+                    item.comfyui_prompt_id = None
 
                     manager.broadcast_sync('global', {
                         'type': 'queue.item_requeued',
@@ -687,6 +766,125 @@ class QueueService:
 
             return removed_count
 
+    def _record_duration(self, item: QueueItem):
+        """Record a successful generation's duration for the ETA history.
+
+        Only transitions to COMPLETED with a plausible started_at are recorded:
+        requeued/resumed items re-stamp started_at on mark_active, so pause
+        time never leaks into the samples.
+        """
+        try:
+            if not item.started_at or not item.completed_at:
+                return
+            duration = (item.completed_at - item.started_at).total_seconds()
+            if not (0 < duration <= self.MAX_RECORDED_DURATION):
+                return
+            category = _eta_category(item.generation_type)
+            samples = self._generation_history.setdefault(category, [])
+            samples.append(round(duration, 1))
+            if len(samples) > self.HISTORY_MAX_SAMPLES:
+                del samples[:-self.HISTORY_MAX_SAMPLES]
+            logger.debug(f"Recorded {duration:.1f}s for ETA category '{category}' "
+                         f"({len(samples)} samples)")
+        except Exception as e:
+            logger.warning(f"Could not record generation duration: {e}")
+
+    def _item_engine(self, item: QueueItem) -> str:
+        """Resolve which engine will process this item (mirrors
+        GenerationService.get_item_engine without importing it — that module
+        imports this service at module level)."""
+        import config
+        gt = item.generation_type
+        if gt in _ETA_IMAGE_TYPES:
+            return item.image_mode or getattr(config, 'IMAGE_GENERATION_MODE', 'comfyui')
+        if gt in _ETA_VIDEO_TYPES:
+            return item.video_mode or getattr(config, 'VIDEO_GENERATION_MODE', 'comfyui')
+        if gt == GenerationType.NARRATION:
+            return getattr(config, 'TTS_METHOD', 'local')
+        if gt == GenerationType.MUSIC:
+            return item.music_mode or getattr(config, 'MUSIC_GENERATION_MODE', 'comfyui')
+        return 'other'
+
+    def get_eta(self) -> QueueEta:
+        """Estimate the time to finish all queued+active items.
+
+        Per item, uses the median of recorded durations for its category
+        (active items scaled by their remaining progress fraction). Durations
+        are then grouped per engine and simulated through that engine's
+        concurrency slots (greedy longest-first assignment), because the queue
+        processor runs items in parallel per engine — a plain sum would
+        overestimate whenever concurrency > 1, and a plain division would
+        underestimate small batches.
+        """
+        with self._queue_lock:
+            medians = {
+                cat: statistics.median(samples)
+                for cat, samples in self._generation_history.items() if samples
+            }
+
+            engine_durations: Dict[str, List[float]] = {}
+            breakdown_acc: Dict[str, Dict] = {}
+            unestimated = 0
+
+            for item in self._queue:
+                if item.status not in (QueueItemStatus.QUEUED, QueueItemStatus.ACTIVE):
+                    continue
+                category = _eta_category(item.generation_type)
+                median = medians.get(category)
+                if median is None:
+                    unestimated += 1
+                    continue
+                if item.status == QueueItemStatus.ACTIVE:
+                    remaining = max(0.0, min(1.0, 1.0 - (item.progress or 0) / 100.0))
+                    seconds = median * remaining
+                else:
+                    seconds = median
+                engine = self._item_engine(item)
+                engine_durations.setdefault(engine, []).append(seconds)
+                acc = breakdown_acc.setdefault(category, {"count": 0, "seconds": 0.0})
+                acc["count"] += 1
+                acc["seconds"] += seconds
+
+        import config
+        limits = getattr(config, 'CONCURRENT_GENERATION_LIMITS', {}) or {}
+        default_limit = limits.get('default', getattr(config, 'CONCURRENT_GENERATION_LIMIT', 1))
+        total = 0.0
+        for engine, durations in engine_durations.items():
+            limit = max(1, int(limits.get(engine, default_limit) or 1))
+            total += self._engine_wall_time(durations, limit)
+
+        breakdown = [
+            QueueEtaBreakdown(
+                category=category,
+                count=acc["count"],
+                avg_seconds=medians[category],
+                estimated_seconds=acc["seconds"],
+                samples=len(self._generation_history.get(category, [])),
+            )
+            for category, acc in sorted(breakdown_acc.items())
+        ]
+
+        return QueueEta(
+            estimated_seconds=total,
+            has_history=bool(medians),
+            unestimated=unestimated,
+            breakdown=breakdown,
+        )
+
+    @staticmethod
+    def _engine_wall_time(durations: List[float], limit: int) -> float:
+        """Simulate a concurrency-limited engine: greedily assign the longest
+        remaining durations to the slot that frees first (LPT scheduling) and
+        return the finish time of the busiest slot."""
+        import heapq
+        limit = max(1, int(limit))
+        if not durations:
+            return 0.0
+        slots = [0.0] * min(limit, len(durations))
+        for duration in sorted(durations, reverse=True):
+            heapq.heapreplace(slots, slots[0] + duration)
+        return max(slots)
+
     def get_statistics(self) -> QueueStatistics:
         """
         Get aggregated queue statistics.
@@ -741,6 +939,10 @@ class QueueService:
 
             stats.update(type_counts)
             stats['total_projects'] = len(projects)
+
+            # ETA for the pending queue; None when nothing is queued/active
+            if stats['queued'] or stats['active']:
+                stats['eta'] = self.get_eta()
 
             return QueueStatistics(**stats)
 

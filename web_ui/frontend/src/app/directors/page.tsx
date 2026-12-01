@@ -14,6 +14,7 @@ import {
   useDirectorContent,
   useDirectorPreview,
   useUpdateDirectorContent,
+  useCreateDirector,
 } from "@/hooks/useDirectors";
 import type {
   DirectorCategory,
@@ -35,6 +36,7 @@ import {
   Search,
   CircleDot,
   FolderOpen,
+  Plus,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import ReactMarkdown from "react-markdown";
@@ -42,6 +44,7 @@ import remarkGfm from "remark-gfm";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
+import { NewDirectorDialog } from "@/components/directors/NewDirectorDialog";
 
 type DirectorType = "story" | "shots";
 type SelectedFile = { type: DirectorType; file: DirectorFileRef };
@@ -121,6 +124,8 @@ export default function DirectorsPage() {
     selectedFile?.type ?? "",
     selectedFile?.file.id ?? ""
   );
+  const createMutation = useCreateDirector();
+  const [newDirectorOpen, setNewDirectorOpen] = useState(false);
 
   const dirty = selectedFile != null && serverContent !== undefined && editContent !== serverContent;
 
@@ -189,6 +194,47 @@ export default function DirectorsPage() {
     });
     setEditContent(serverContent);
   };
+
+  // Create a new director file, then open it in Edit mode. The tree query
+  // refetches in the background; the file is selected locally so it opens
+  // immediately.
+  const handleCreateDirector = useCallback(
+    async ({
+      categoryId,
+      fileId,
+      content,
+    }: {
+      categoryId: string;
+      fileId: string;
+      content: string;
+    }) => {
+      const fullId = categoryId === "_root" ? fileId : `${categoryId}/${fileId}`;
+      try {
+        await createMutation.mutateAsync({
+          directorType,
+          directorId: fullId,
+          content,
+        });
+        toast.success(`Director created: ${fileId}.md`);
+        setSelectedCatId(categoryId);
+        setSearch("");
+        setShowPreview(false);
+        setSelectedFile({
+          type: directorType,
+          file: { id: fullId, name: fileId, is_base: false },
+        });
+        return true;
+      } catch (error: any) {
+        console.error("Failed to create director:", error);
+        const detail = error?.response?.data?.detail;
+        toast.error("Failed to create director", {
+          description: detail || error?.message || "Unknown error",
+        });
+        return false;
+      }
+    },
+    [createMutation, directorType]
+  );
 
   // Ctrl/Cmd+S saves
   const saveRef = useRef(handleSave);
@@ -310,8 +356,19 @@ export default function DirectorsPage() {
         {/* Pane 2: Files in category */}
         <div className="border rounded-lg overflow-hidden flex flex-col lg:h-full max-h-[50vh] lg:max-h-none">
           <div className="p-2 border-b bg-muted/50 space-y-2">
-            <div className="text-sm font-semibold px-1 truncate">
-              {selectedCat ? selectedCat.name : "Files"}
+            <div className="flex items-center justify-between gap-2 px-1">
+              <div className="text-sm font-semibold truncate">
+                {selectedCat ? selectedCat.name : "Files"}
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 px-2 text-xs flex items-center gap-1 shrink-0"
+                onClick={() => setNewDirectorOpen(true)}
+              >
+                <Plus className="w-3.5 h-3.5" />
+                New Director
+              </Button>
             </div>
             <div className="relative">
               <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
@@ -561,6 +618,16 @@ export default function DirectorsPage() {
           )}
         </div>
       </div>
+
+      <NewDirectorDialog
+        open={newDirectorOpen}
+        onOpenChange={setNewDirectorOpen}
+        directorType={directorType}
+        categories={categories}
+        defaultCategoryId={selectedCatId}
+        creating={createMutation.isPending}
+        onCreate={handleCreateDirector}
+      />
     </div>
   );
 }

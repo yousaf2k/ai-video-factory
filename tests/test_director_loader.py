@@ -154,6 +154,46 @@ def test_path_traversal_rejected(tmp_path):
         loader.save_prompt("story", "../../secret", "data")
 
 
+def test_create_prompt_creates_nested_file(tmp_path):
+    loader = _make_loader(tmp_path, {"story/main.md": "PROMPT"})
+    path = loader.create_prompt("story", "mycat/my_director", "Hello {USER_INPUT}\n")
+    assert Path(path).read_text(encoding="utf-8") == "Hello {USER_INPUT}\n"
+    assert "mycat/my_director" in loader.list_directors("story")
+
+
+def test_create_prompt_refuses_existing(tmp_path):
+    loader = _make_loader(tmp_path, {"story/main.md": "PROMPT"})
+    with pytest.raises(FileExistsError):
+        loader.create_prompt("story", "main", "OVERWRITE")
+    assert loader.load_prompt_raw("story", "main") == "PROMPT"
+
+
+def test_create_prompt_rejects_base_file_names(tmp_path):
+    """Leading underscore/dot marks base/component files — not runnable directors."""
+    loader = _make_loader(tmp_path, {})
+    with pytest.raises(ValueError):
+        loader.create_prompt("story", "_internal", "PROMPT")
+    with pytest.raises(ValueError):
+        loader.create_prompt("story", "cat/.hidden", "PROMPT")
+    with pytest.raises(ValueError):
+        loader.create_prompt("story", "", "PROMPT")
+
+
+def test_create_prompt_rejects_traversal(tmp_path):
+    loader = _make_loader(tmp_path, {"story/main.md": "PROMPT"})
+    with pytest.raises(ValueError):
+        loader.create_prompt("story", "../evil", "PROMPT")
+    with pytest.raises(ValueError):
+        loader.create_prompt("story", "cat/../../evil", "PROMPT")
+    assert not (tmp_path / "evil.md").exists()
+
+
+def test_create_prompt_rejects_unknown_type(tmp_path):
+    loader = _make_loader(tmp_path, {})
+    with pytest.raises(ValueError):
+        loader.create_prompt("images", "nope", "PROMPT")
+
+
 def test_load_prompt_segments_structure(loader):
     """Preview segments split text/includes and resolve nested children."""
     data = loader.load_prompt_segments("story", "documentary/default")

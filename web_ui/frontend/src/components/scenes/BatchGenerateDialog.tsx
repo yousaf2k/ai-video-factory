@@ -199,6 +199,7 @@ export default function BatchGenerateDialog({
       gemini_mode: imageCfg?.gemini_mode,
       gemini_model: imageCfg?.gemini_model,
       gemini_thinking: imageCfg?.gemini_thinking,
+      background_style: imageCfg?.backgroundStyle,
     });
 
     // Character reference sheets
@@ -238,6 +239,7 @@ export default function BatchGenerateDialog({
             seed,
             workflow: imageCfg?.workflow,
             image_model: imageCfg?.mode,
+            background_style: imageCfg?.backgroundStyle,
           });
           ok++;
         } catch {
@@ -375,6 +377,7 @@ export default function BatchGenerateDialog({
           projectId={projectId}
           title="Batch Image Options"
           hidePrompt
+          withReferenceStyle
           onSubmit={(cfg) => handleOptionDone('image', cfg)}
         />
       )}
