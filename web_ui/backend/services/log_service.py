@@ -98,6 +98,41 @@ class LogService:
                 return self._to_detail(entry)
         return None
 
+    def delete_llm_logs(self, entry_ids: List[str]) -> int:
+        """
+        Delete the log entries with the given ids (single or batch) by rewriting
+        the JSONL file without them. Returns how many entries were removed.
+        """
+        ids = {i for i in entry_ids if i}
+        if not ids:
+            return 0
+
+        path = self._log_file()
+        if not os.path.exists(path):
+            return 0
+
+        entries = self._read_entries()
+        kept = [e for e in entries if e.get("id") not in ids]
+        deleted = len(entries) - len(kept)
+        if deleted == 0:
+            return 0
+
+        # Atomic rewrite: write to a temp file, then replace (os.replace is
+        # atomic on the same volume). Same process-wide cache as reads.
+        tmp_path = f"{path}.tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            for entry in kept:
+                f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        os.replace(tmp_path, path)
+
+        with self._cache_lock:
+            try:
+                stat = os.stat(path)
+                self._cache = (stat.st_mtime, stat.st_size, kept)
+            except OSError:
+                self._cache = (0.0, 0, [])
+        return deleted
+
     def clear_llm_logs(self) -> None:
         path = self._log_file()
         if os.path.exists(path):

@@ -39,7 +39,7 @@ def _env_float(name, default):
 # ==========================================
 # LLM PROVIDER CONFIGURATION
 # ==========================================
-# Primary LLM provider (gemini, openai, zhipu, deepseek, qwen, kimi, ollama, lmstudio, strata)
+# Primary LLM provider (gemini, openai, anthropic, zhipu, deepseek, qwen, kimi, ollama, lmstudio, strata)
 # Provider endpoints and available models live in models.json (PI models.json
 # format); API keys stay in .env - models.json references them as ${ENV_VAR}.
 LLM_PROVIDER = os.getenv("LLM_PROVIDER", "gemini")
@@ -98,6 +98,9 @@ LMSTUDIO_PARALLEL_BATCH_THREADS = os.getenv("LMSTUDIO_PARALLEL_BATCH_THREADS", "
 STRATA_MAX_TOKENS = os.getenv("STRATA_MAX_TOKENS", "")
 STRATA_SHOT_BATCH_SIZE = os.getenv("STRATA_SHOT_BATCH_SIZE", "")
 STRATA_PARALLEL_BATCH_THREADS = os.getenv("STRATA_PARALLEL_BATCH_THREADS", "")
+ANTHROPIC_MAX_TOKENS = os.getenv("ANTHROPIC_MAX_TOKENS", "")
+ANTHROPIC_SHOT_BATCH_SIZE = os.getenv("ANTHROPIC_SHOT_BATCH_SIZE", "")
+ANTHROPIC_PARALLEL_BATCH_THREADS = os.getenv("ANTHROPIC_PARALLEL_BATCH_THREADS", "")
 
 
 def get_llm_tuning(provider=None):
@@ -164,13 +167,30 @@ OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o")
 OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "")
 
 # ==========================================
+# ANTHROPIC (CLAUDE) CONFIGURATION
+# ==========================================
+# Get your API key from: https://platform.claude.com/settings/keys
+ANTHROPIC_API_KEY = decrypt_env_var("ANTHROPIC_API_KEY", "")
+
+# Claude model (claude-sonnet-5-5 is the balanced default; claude-opus-5-5 and
+# claude-fable-5-2 are higher quality, claude-haiku-5-5 is faster/cheaper)
+ANTHROPIC_MODEL = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-5-5")
+
+# Optional override of the Anthropic API endpoint (empty = https://api.anthropic.com)
+ANTHROPIC_BASE_URL = os.getenv("ANTHROPIC_BASE_URL", "")
+
+# Request timeout override (0 = LLM_TIMEOUT -> 300s hard default)
+ANTHROPIC_TIMEOUT = int(os.getenv("ANTHROPIC_TIMEOUT", "0"))
+
+# ==========================================
 # ZHIPU CONFIGURATION
 # ==========================================
 # Get your API key from Z.AI platform
 ZHIPU_API_KEY = decrypt_env_var("ZHIPU_API_KEY", "")
 
-# Zhipu model (glm-5.3 is latest, glm-5.3-flash is faster/cheaper)
-ZHIPU_MODEL = os.getenv("ZHIPU_MODEL", "glm-5.3")
+# Zhipu model (glm-5.4 is latest, glm-5.3-flash is faster/cheaper,
+# glm-5.2 keeps toggleable thinking)
+ZHIPU_MODEL = os.getenv("ZHIPU_MODEL", "glm-5.4")
 
 # Optional override of the Z.AI API endpoint (empty = https://api.z.ai/api/coding/paas/v4)
 ZHIPU_BASE_URL = os.getenv("ZHIPU_BASE_URL", "")
@@ -210,8 +230,9 @@ KIMI_BASE_URL = os.getenv("KIMI_BASE_URL", "")
 # Get your API key from: https://platform.deepseek.com/api_keys
 DEEPSEEK_API_KEY = decrypt_env_var("DEEPSEEK_API_KEY", "")
 
-# DeepSeek model (deepseek-chat is V3, deepseek-reasoner is R1 reasoning model)
-DEEPSEEK_MODEL = os.getenv("DEEPSEEK_MODEL", "deepseek-chat")
+# DeepSeek model (deepseek-flash = V4.1-Flash fast/cheap, deepseek-v4-pro =
+# quality; one model serves both thinking and non-thinking modes)
+DEEPSEEK_MODEL = os.getenv("DEEPSEEK_MODEL", "deepseek-flash")
 
 # Optional override of the API endpoint (models.json provides the default)
 DEEPSEEK_BASE_URL = os.getenv("DEEPSEEK_BASE_URL", "")
@@ -246,7 +267,7 @@ LMSTUDIO_MODEL = os.getenv("LMSTUDIO_MODEL", "lmstudio-community/qwen2")
 STRATA_BASE_URL = os.getenv("STRATA_BASE_URL", "")
 
 # Model to use as exposed by the Strata server
-STRATA_MODEL = os.getenv("STRATA_MODEL", "strata")
+STRATA_MODEL = os.getenv("STRATA_MODEL", "qwen3.8-flash-next")
 
 # Image generation model (NanoBanana Pro)
 GEMINI_IMAGE_MODEL = "gemini-3-pro-image-preview"
@@ -1840,13 +1861,14 @@ LOG_LLM_RAW_REQUESTS = os.getenv("LOG_LLM_RAW_REQUESTS", "true").strip().lower()
 # through the map unchanged (absent key) or are dropped (null key).
 THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh"]
 THINKING_OPTIONS = {p: list(THINKING_LEVELS) for p in (
-    "gemini", "openai", "zhipu", "deepseek", "qwen", "kimi",
+    "gemini", "openai", "anthropic", "zhipu", "deepseek", "qwen", "kimi",
     "ollama", "lmstudio", "strata")}
 
 # Settings field that stores each provider's configured thinking level
 THINKING_CONFIG_FIELDS = {
     "gemini": "gemini_thinking_level",
     "openai": "openai_reasoning_effort",
+    "anthropic": "anthropic_thinking_level",
     "zhipu": "zhipu_reasoning_effort",
     "deepseek": "deepseek_thinking_level",
     "qwen": "qwen_thinking_level",
@@ -1858,6 +1880,7 @@ THINKING_CONFIG_FIELDS = {
 
 GEMINI_THINKING_LEVEL = os.getenv("GEMINI_THINKING_LEVEL", "").strip().lower() or None
 OPENAI_REASONING_EFFORT = os.getenv("OPENAI_REASONING_EFFORT", "").strip().lower() or None
+ANTHROPIC_THINKING_LEVEL = os.getenv("ANTHROPIC_THINKING_LEVEL", "").strip().lower() or None
 ZHIPU_REASONING_EFFORT = os.getenv("ZHIPU_REASONING_EFFORT", "").strip().lower() or None
 DEEPSEEK_THINKING_LEVEL = os.getenv("DEEPSEEK_THINKING_LEVEL", "").strip().lower() or None
 QWEN_THINKING_LEVEL = os.getenv("QWEN_THINKING_LEVEL", "").strip().lower() or None

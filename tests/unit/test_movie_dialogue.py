@@ -738,6 +738,32 @@ class TestUnparseableResponseRetries:
             extract_and_repair_json('[{"scene_id": 0, "video_prompt": "unterminated}]')
         with pytest.raises(ValueError):
             extract_and_repair_json("no array here")
+        with pytest.raises(ValueError):
+            extract_and_repair_json('["Bilal", "Mother"]')
+
+    def test_unbracketed_shot_objects_do_not_extract_inner_character_list(self):
+        """Regression: when an LLM emits multiple `{...}\n{...}` shot objects
+        without outer `[` ... `]` brackets, `find('[')` used to grab the inner
+        `"characters": ["Bilal", "Mother"]` list, crashing downstream with
+        `'str' object does not support item assignment`."""
+        from core.shot_planner import extract_and_repair_json
+        raw = (
+            '{"scene_id": 3, "characters": ["Bilal", "Mother"], "duration": 8, '
+            '"image_prompt": "Kitchen.", "camera": "medium"}\n'
+            '{"scene_id": 3, "characters": ["Mother", "Bilal"], "duration": 7, '
+            '"image_prompt": "Close-up.", "camera": "close-up"}'
+        )
+        shots = extract_and_repair_json(raw)
+        assert len(shots) == 2
+        assert all(isinstance(s, dict) for s in shots)
+        assert shots[0]["duration"] == 8 and shots[1]["duration"] == 7
+
+    def test_wrapper_object_and_single_shot_object_are_unwrapped(self):
+        from core.shot_planner import extract_and_repair_json
+        wrapped = '{"shots": [{"scene_id": 0, "video_prompt": "vp1"}]}'
+        assert extract_and_repair_json(wrapped) == [{"scene_id": 0, "video_prompt": "vp1"}]
+        single = '{"scene_id": 0, "characters": ["A"], "video_prompt": "vp1"}'
+        assert extract_and_repair_json(single) == [{"scene_id": 0, "characters": ["A"], "video_prompt": "vp1"}]
 
     def test_batch_is_retried_after_an_unparseable_response(self, monkeypatch):
         provider = FakeProvider([

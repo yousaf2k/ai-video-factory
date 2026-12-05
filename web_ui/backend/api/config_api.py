@@ -39,6 +39,8 @@ _CONFIG_FIELDS: Dict[str, Tuple[str, str, str]] = {
     "gemini_base_url":              ("GEMINI_BASE_URL", "GEMINI_BASE_URL", "str"),
     "openai_model":                 ("OPENAI_MODEL", "OPENAI_MODEL", "str"),
     "openai_base_url":              ("OPENAI_BASE_URL", "OPENAI_BASE_URL", "str"),
+    "anthropic_model":              ("ANTHROPIC_MODEL", "ANTHROPIC_MODEL", "str"),
+    "anthropic_base_url":           ("ANTHROPIC_BASE_URL", "ANTHROPIC_BASE_URL", "str"),
     "zhipu_base_url":               ("ZHIPU_BASE_URL", "ZHIPU_BASE_URL", "str"),
     "qwen_model":                   ("QWEN_MODEL", "QWEN_MODEL", "str"),
     "qwen_base_url":                ("QWEN_BASE_URL", "QWEN_BASE_URL", "str"),
@@ -70,6 +72,9 @@ _CONFIG_FIELDS: Dict[str, Tuple[str, str, str]] = {
     "openai_max_tokens":            ("OPENAI_MAX_TOKENS", "OPENAI_MAX_TOKENS", "str"),
     "openai_shot_batch_size":       ("OPENAI_SHOT_BATCH_SIZE", "OPENAI_SHOT_BATCH_SIZE", "str"),
     "openai_parallel_batch_threads": ("OPENAI_PARALLEL_BATCH_THREADS", "OPENAI_PARALLEL_BATCH_THREADS", "str"),
+    "anthropic_max_tokens":         ("ANTHROPIC_MAX_TOKENS", "ANTHROPIC_MAX_TOKENS", "str"),
+    "anthropic_shot_batch_size":    ("ANTHROPIC_SHOT_BATCH_SIZE", "ANTHROPIC_SHOT_BATCH_SIZE", "str"),
+    "anthropic_parallel_batch_threads": ("ANTHROPIC_PARALLEL_BATCH_THREADS", "ANTHROPIC_PARALLEL_BATCH_THREADS", "str"),
     "zhipu_max_tokens":             ("ZHIPU_MAX_TOKENS", "ZHIPU_MAX_TOKENS", "str"),
     "zhipu_shot_batch_size":        ("ZHIPU_SHOT_BATCH_SIZE", "ZHIPU_SHOT_BATCH_SIZE", "str"),
     "zhipu_parallel_batch_threads": ("ZHIPU_PARALLEL_BATCH_THREADS", "ZHIPU_PARALLEL_BATCH_THREADS", "str"),
@@ -94,6 +99,7 @@ _CONFIG_FIELDS: Dict[str, Tuple[str, str, str]] = {
     # Thinking / reasoning effort per provider (custom values pass through)
     "zhipu_reasoning_effort":       ("ZHIPU_REASONING_EFFORT", "ZHIPU_REASONING_EFFORT", "str"),
     "openai_reasoning_effort":      ("OPENAI_REASONING_EFFORT", "OPENAI_REASONING_EFFORT", "str"),
+    "anthropic_thinking_level":     ("ANTHROPIC_THINKING_LEVEL", "ANTHROPIC_THINKING_LEVEL", "str"),
     "gemini_thinking_level":        ("GEMINI_THINKING_LEVEL", "GEMINI_THINKING_LEVEL", "str"),
     "deepseek_thinking_level":      ("DEEPSEEK_THINKING_LEVEL", "DEEPSEEK_THINKING_LEVEL", "str"),
     "qwen_thinking_level":          ("QWEN_THINKING_LEVEL", "QWEN_THINKING_LEVEL", "str"),
@@ -173,6 +179,7 @@ _CONFIG_FIELDS: Dict[str, Tuple[str, str, str]] = {
 _SECRET_FIELDS: Dict[str, str] = {
     "gemini_api_key":     "GEMINI_API_KEY",
     "openai_api_key":     "OPENAI_API_KEY",
+    "anthropic_api_key":  "ANTHROPIC_API_KEY",
     "zhipu_api_key":      "ZHIPU_API_KEY",
     "qwen_api_key":       "QWEN_API_KEY",
     "kimi_api_key":       "KIMI_API_KEY",
@@ -467,6 +474,7 @@ async def update_config(request: UpdateConfigRequest):
 _PROVIDER_ATTRS: Dict[str, Tuple[str, Optional[str], Optional[str]]] = {
     "gemini":   ("GEMINI_TEXT_MODEL", "GEMINI_API_KEY", "GEMINI_BASE_URL"),
     "openai":   ("OPENAI_MODEL", "OPENAI_API_KEY", "OPENAI_BASE_URL"),
+    "anthropic": ("ANTHROPIC_MODEL", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"),
     "zhipu":    ("ZHIPU_MODEL", "ZHIPU_API_KEY", "ZHIPU_BASE_URL"),
     "qwen":     ("QWEN_MODEL", "QWEN_API_KEY", "QWEN_BASE_URL"),
     "kimi":     ("KIMI_MODEL", "KIMI_API_KEY", "KIMI_BASE_URL"),

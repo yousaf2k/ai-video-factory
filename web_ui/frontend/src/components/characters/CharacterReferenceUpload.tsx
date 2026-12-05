@@ -172,6 +172,7 @@ export default function CharacterReferenceUpload({
         onUpdate();
       }
 
+      toast.success(`Updated ${variant === 'character' ? 'character reference' : `${variant} reference`} photo`);
       console.log(`${variant.toUpperCase()} reference uploaded:`, result.image_path);
     } catch (error) {
       console.error(`Error uploading ${variant} reference:`, error);
@@ -179,7 +180,7 @@ export default function CharacterReferenceUpload({
     } finally {
       setUploading(prev => ({ ...prev, [variant]: false }));
     }
-  }, [projectId, characterIndex, onUpdate]);
+  }, [projectId, characterIndex, onUpdate, onBeforeUpload]);
 
   const handleDrop = useCallback((
     e: React.DragEvent<HTMLDivElement>,
@@ -197,6 +198,8 @@ export default function CharacterReferenceUpload({
     variant: string
   ) => {
     const file = e.target.files?.[0];
+    // Reset input so re-selecting the same file still triggers onChange
+    e.target.value = '';
     if (file) {
       handleUpload(variant, file);
     }
@@ -436,6 +439,8 @@ export default function CharacterReferenceUpload({
           onClose={() => setShowAssetPicker(false)}
           onSelect={handleAssetPick}
           title={`Choose a reference image${assetPickerVariant !== 'character' ? ` (${assetPickerVariant.toUpperCase()})` : ''}`}
+          projectId={projectId}
+          allowOtherProjectCharacters
         />
       )}
 

@@ -7,15 +7,27 @@ import { toast } from 'sonner';
 
 const LIST_KEY_BASE = ['llm-logs'];
 
+export interface LLMLogsFilter {
+  status?: string; // 'success' | 'error' | undefined (all)
+  provider?: string; // provider name or undefined (all)
+}
+
 export function useLLMLogs(
-  options: { refetchIntervalMs?: number; order?: 'asc' | 'desc' } = {}
+  options: {
+    refetchIntervalMs?: number;
+    order?: 'asc' | 'desc';
+    status?: string | null;
+    provider?: string | null;
+  } = {}
 ) {
   const queryClient = useQueryClient();
   const order = options.order ?? 'desc';
+  const status = options.status ?? null;
+  const provider = options.provider ?? null;
 
   const listQuery = useQuery({
-    queryKey: [...LIST_KEY_BASE, order],
-    queryFn: () => api.listLLMLogs(500, order),
+    queryKey: [...LIST_KEY_BASE, order, status, provider],
+    queryFn: () => api.listLLMLogs(500, order, status ?? undefined, provider ?? undefined),
     refetchInterval: options.refetchIntervalMs ?? 10000,
     placeholderData: keepPreviousData, // keep the list visible while the other order loads
   });
@@ -31,6 +43,30 @@ export function useLLMLogs(
     },
   });
 
+  const deleteMutation = useMutation({
+    mutationFn: (ids: string[]) => api.deleteLLMLogs(ids),
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: LIST_KEY_BASE });
+      toast.success(
+        res.deleted === 1 ? 'Deleted 1 log entry' : `Deleted ${res.deleted} log entries`
+      );
+    },
+    onError: () => {
+      toast.error('Failed to delete log entries');
+    },
+  });
+
+  const deleteLogMutation = useMutation({
+    mutationFn: (id: string) => api.deleteLLMLog(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: LIST_KEY_BASE });
+      toast.success('Log entry deleted');
+    },
+    onError: () => {
+      toast.error('Failed to delete log entry');
+    },
+  });
+
   return {
     entries: listQuery.data?.entries ?? [],
     total: listQuery.data?.total ?? 0,
@@ -39,6 +75,10 @@ export function useLLMLogs(
     refetch: listQuery.refetch,
     clearLogs: clearMutation.mutate,
     isClearing: clearMutation.isPending,
+    deleteLogs: deleteMutation.mutate,
+    isDeleting: deleteMutation.isPending,
+    deleteLog: deleteLogMutation.mutate,
+    isDeletingLog: deleteLogMutation.isPending,
   };
 }
 

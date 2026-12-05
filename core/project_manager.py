@@ -293,6 +293,12 @@ class ProjectManager:
         """
         story = self.get_story(project_id)
         meta = self.load_project(project_id) or {}
+        # In r2v projects sync_shot_video_refs owns reference attachment under
+        # synced_video_ref_asset_refs; delegating prevents callers from
+        # attaching a second copy under synced_character_asset_refs and leaving
+        # stale r2v refs behind.
+        if (meta.get('video_generation_type') or 'i2v') == 'r2v':
+            return self.sync_shot_video_refs(project_id)
         attach_backgrounds = (meta.get('video_generation_type') or 'i2v') == 'i2v'
         scenes = (story or {}).get('scenes') or []
         characters = (story or {}).get('characters') or []
@@ -593,7 +599,7 @@ class ProjectManager:
                 seen = set()
                 new_refs = [r for r in (user_refs + refs)
                             if not (r in seen or seen.add(r))]
-                if new_refs == original_refs and not names_changed:
+                if new_refs == original_refs and synced == refs and not names_changed:
                     continue
                 shot['reference_asset_ids'] = new_refs
                 shot['synced_video_ref_asset_refs'] = refs

@@ -3,7 +3,8 @@
  *
  * Phase 1: LLM call log. The top section lists LLM calls (inputs); selecting
  * one shows its full input/output in the bottom section. The center splitter
- * is draggable to resize the two sections.
+ * is draggable to resize the two sections. Rows can be filtered by
+ * status/provider and individually or in bulk deleted via checkboxes.
  */
 'use client';
 
@@ -11,7 +12,15 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLLMLogs, useLLMLogDetail } from '../../hooks/useLLMLogs';
 import { LLMLogEntrySummary } from '../../types';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { ConfirmDialog, useConfirmDialog } from '@/components/ui/confirm-dialog';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import {
   AlertCircle,
   ArrowDown,
@@ -23,6 +32,7 @@ import {
   RefreshCw,
   ScrollText,
   Trash2,
+  X,
 } from 'lucide-react';
 
 const MIN_TOP_PERCENT = 15;
@@ -41,7 +51,24 @@ const formatChars = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : St
 
 export default function LogPage() {
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
-  const { entries, total, isLoading, error, refetch, clearLogs, isClearing } = useLLMLogs({ order: sortOrder });
+  const [statusFilter, setStatusFilter] = useState<'all' | 'success' | 'error'>('all');
+  const [providerFilter, setProviderFilter] = useState<string>('all');
+  const {
+    entries,
+    total,
+    isLoading,
+    error,
+    refetch,
+    clearLogs,
+    isClearing,
+    deleteLogs,
+    isDeleting,
+    deleteLog,
+  } = useLLMLogs({
+    order: sortOrder,
+    status: statusFilter === 'all' ? null : statusFilter,
+    provider: providerFilter === 'all' ? null : providerFilter,
+  });
   const { showDialog, dialogProps } = useConfirmDialog();
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -49,6 +76,32 @@ export default function LogPage() {
 
   const [detailTab, setDetailTab] = useState<'output' | 'input' | 'raw_req' | 'raw_res'>('output');
   const [copied, setCopied] = useState(false);
+
+  // Row selection (checkboxes) — ids of entries checked for bulk delete
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const allSelected = entries.length > 0 && entries.every((e) => selectedIds.has(e.id));
+  const someSelected = entries.some((e) => selectedIds.has(e.id));
+
+  const toggleSelectAll = () => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allSelected) {
+        entries.forEach((e) => next.delete(e.id));
+      } else {
+        entries.forEach((e) => next.add(e.id));
+      }
+      return next;
+    });
+  };
+
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
 
   // Split state (top section height as % of the page), persisted to localStorage
   const [topPercent, setTopPercent] = useState(DEFAULT_TOP_PERCENT);
@@ -79,6 +132,12 @@ export default function LogPage() {
       return next;
     });
   };
+
+  // Distinct providers present in the loaded entries (for the provider filter)
+  const providers = useMemo(
+    () => Array.from(new Set(entries.map((e) => e.provider).filter(Boolean))).sort(),
+    [entries]
+  );
 
   // Newest entry regardless of the current sort order (used for auto-select)
   const newestEntry = useMemo(() => {
@@ -143,6 +202,38 @@ export default function LogPage() {
     if (confirmed) {
       clearLogs();
       setSelectedId(null);
+      setSelectedIds(new Set());
+    }
+  };
+
+  const handleDeleteRow = async (entry: LLMLogEntrySummary) => {
+    const confirmed = await showDialog({
+      title: 'Delete Log Entry',
+      description: `Delete the LLM call from ${new Date(entry.timestamp).toLocaleString()} (${entry.provider})? This cannot be undone.`,
+      type: 'delete',
+      confirmText: 'Delete',
+    });
+    if (confirmed) {
+      deleteLog(entry.id);
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        next.delete(entry.id);
+        return next;
+      });
+    }
+  };
+
+  const handleDeleteSelected = async () => {
+    const count = selectedIds.size;
+    const confirmed = await showDialog({
+      title: 'Delete Selected Log Entries',
+      description: `Delete ${count} selected LLM call log ${count === 1 ? 'entry' : 'entries'}? This cannot be undone.`,
+      type: 'delete',
+      confirmText: 'Delete',
+    });
+    if (confirmed) {
+      deleteLogs(Array.from(selectedIds));
+      setSelectedIds(new Set());
     }
   };
 
@@ -175,7 +266,7 @@ export default function LogPage() {
       style={{ height: 'calc(100vh - 61px)' }}
     >
       {/* Toolbar */}
-      <div className="flex shrink-0 items-center justify-between border-b bg-card px-4 py-2">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b bg-card px-4 py-2">
         <div className="flex items-center gap-3">
           <h1 className="text-lg font-semibold text-foreground">Logs</h1>
           <div className="flex items-center rounded-md bg-muted p-0.5">
@@ -189,7 +280,73 @@ export default function LogPage() {
             </span>
           )}
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1.5">
+          {/* Status filter */}
+          <Select
+            value={statusFilter}
+            onValueChange={(v) => setStatusFilter(v as 'all' | 'success' | 'error')}
+          >
+            <SelectTrigger className="h-8 w-[120px] text-xs" title="Filter by status">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All Statuses</SelectItem>
+              <SelectItem value="success">Success</SelectItem>
+              <SelectItem value="error">Error</SelectItem>
+            </SelectContent>
+          </Select>
+
+          {/* Provider filter */}
+          <Select
+            value={providerFilter}
+            onValueChange={(v) => setProviderFilter(v)}
+            disabled={providers.length === 0}
+          >
+            <SelectTrigger className="h-8 w-[130px] text-xs" title="Filter by provider">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All Providers</SelectItem>
+              {providers.map((p) => (
+                <SelectItem key={p} value={p}>
+                  {p}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+
+          {(statusFilter !== 'all' || providerFilter !== 'all') && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8"
+              title="Reset filters"
+              onClick={() => {
+                setStatusFilter('all');
+                setProviderFilter('all');
+              }}
+            >
+              <X className="h-4 w-4" />
+            </Button>
+          )}
+
+          {selectedIds.size > 0 && (
+            <Button
+              variant="destructive"
+              size="sm"
+              onClick={handleDeleteSelected}
+              disabled={isDeleting}
+              title="Delete the selected log entries"
+            >
+              {isDeleting ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Trash2 className="h-4 w-4" />
+              )}
+              Delete Selected ({selectedIds.size})
+            </Button>
+          )}
+
           <Button variant="ghost" size="sm" onClick={() => refetch()} title="Refresh">
             <RefreshCw className="h-4 w-4" />
             Refresh
@@ -231,9 +388,15 @@ export default function LogPage() {
           <div className="flex h-full items-center justify-center p-6">
             <div className="max-w-md text-center">
               <ScrollText className="mx-auto mb-2 h-8 w-8 text-muted-foreground/40" />
-              <h3 className="mb-1 font-medium text-foreground">No LLM calls logged yet</h3>
+              <h3 className="mb-1 font-medium text-foreground">
+                {statusFilter !== 'all' || providerFilter !== 'all'
+                  ? 'No LLM calls match the current filters'
+                  : 'No LLM calls logged yet'}
+              </h3>
               <p className="text-sm text-muted-foreground">
-                Generate a story or video and every LLM request/response will appear here.
+                {statusFilter !== 'all' || providerFilter !== 'all'
+                  ? 'Try adjusting or resetting the status / provider filters.'
+                  : 'Generate a story or video and every LLM request/response will appear here.'}
               </p>
             </div>
           </div>
@@ -241,6 +404,15 @@ export default function LogPage() {
           <>
             {/* Column header */}
             <div className="sticky top-0 z-10 flex items-center gap-3 border-b bg-card/95 px-4 py-1.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground backdrop-blur">
+              <span className="flex w-4 shrink-0 items-center">
+                <Checkbox
+                  checked={allSelected ? true : someSelected ? 'indeterminate' : false}
+                  onCheckedChange={toggleSelectAll}
+                  className="h-3.5 w-3.5"
+                  aria-label="Select all visible entries"
+                  title="Select all visible entries"
+                />
+              </span>
               <span className="w-2 shrink-0" />
               <button
                 onClick={toggleSortOrder}
@@ -259,13 +431,17 @@ export default function LogPage() {
               <span className="w-12 shrink-0 text-right">Dur</span>
               <span className="flex-1">Input Preview</span>
               <span className="w-14 shrink-0 text-right">Out</span>
+              <span className="w-6 shrink-0" />
             </div>
             {entries.map((entry) => (
               <LogEntryRow
                 key={entry.id}
                 entry={entry}
                 selected={entry.id === selectedId}
+                checked={selectedIds.has(entry.id)}
                 onSelect={() => setSelectedId(entry.id)}
+                onToggleChecked={() => toggleSelect(entry.id)}
+                onDelete={() => handleDeleteRow(entry)}
               />
             ))}
           </>
@@ -408,21 +584,41 @@ export default function LogPage() {
 interface LogEntryRowProps {
   entry: LLMLogEntrySummary;
   selected: boolean;
+  checked: boolean;
   onSelect: () => void;
+  onToggleChecked: () => void;
+  onDelete: () => void;
 }
 
-function LogEntryRow({ entry, selected, onSelect }: LogEntryRowProps) {
+function LogEntryRow({ entry, selected, checked, onSelect, onToggleChecked, onDelete }: LogEntryRowProps) {
   const isError = entry.status === 'error';
   return (
-    <button
+    // A div (not <button>) so the checkbox and delete icon can live inside it
+    <div
+      role="button"
+      tabIndex={0}
       onClick={onSelect}
-      className={`flex w-full items-center gap-3 border-l-2 px-4 py-1.5 text-left text-sm transition-colors ${
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onSelect();
+        }
+      }}
+      className={`flex w-full cursor-pointer items-center gap-3 border-l-2 px-4 py-1.5 text-left text-sm transition-colors ${
         selected
           ? 'border-l-primary bg-primary/10'
           : 'border-l-transparent hover:bg-muted/50'
-      }`}
+      } ${checked ? 'bg-primary/5' : ''}`}
       title={entry.prompt_preview}
     >
+      <span className="flex w-4 shrink-0 items-center" onClick={(e) => e.stopPropagation()}>
+        <Checkbox
+          checked={checked}
+          onCheckedChange={onToggleChecked}
+          className="h-3.5 w-3.5"
+          aria-label={`Select log entry from ${formatTime(entry.timestamp)}`}
+        />
+      </span>
       <span
         className={`h-2 w-2 shrink-0 rounded-full ${
           isError ? 'bg-destructive' : 'bg-green-500'
@@ -448,6 +644,17 @@ function LogEntryRow({ entry, selected, onSelect }: LogEntryRowProps) {
       <span className="w-14 shrink-0 text-right font-mono text-xs tabular-nums text-muted-foreground">
         {formatChars(entry.output_chars)}
       </span>
-    </button>
+      <span className="flex w-6 shrink-0 items-center justify-end" onClick={(e) => e.stopPropagation()}>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-6 w-6 text-muted-foreground/60 hover:text-destructive"
+          onClick={onDelete}
+          title="Delete this log entry"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </Button>
+      </span>
+    </div>
   );
 }

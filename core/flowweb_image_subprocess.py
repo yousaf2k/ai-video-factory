@@ -40,6 +40,7 @@ import sys
 import os
 import re
 import time
+import unicodedata
 from typing import Optional, List
 
 # Ensure project root is on the path
@@ -1678,18 +1679,35 @@ def _normalize_words(text: str) -> List[str]:
 # prompt) shares zero words with that label, so the wait would run to its full
 # timeout and the newest-tile fallback could save a parallel worker's image.
 # One LLM call renders such prompts into the English keywords Flow's label is
-# likely to use. ASCII-only prompts skip this entirely (direct word matching).
+# likely to use. English prompts skip this entirely (direct word matching) —
+# including ones that merely contain typographic punctuation (em-dashes,
+# curly quotes, ellipses); only non-Latin *letters* trigger the LLM call.
 _LABEL_HINTS_CACHE: dict = {}
 
 
+def _has_non_latin_script(text: str) -> bool:
+    """True when text contains letters outside the Latin script (Urdu, CJK,
+    Devanagari, ...). Typographic punctuation in English prompts (em-dash
+    '—', curly quotes '“”', ellipsis '…', curly apostrophe) does NOT count —
+    those are punctuation, not letters, so English prompts keep skipping the
+    label-hints LLM call."""
+    for ch in text or "":
+        if ch.isascii():
+            continue
+        if (unicodedata.category(ch).startswith('L')
+                and 'LATIN' not in unicodedata.name(ch, '')):
+            return True
+    return False
+
+
 def _label_hints_for_prompt(prompt: str) -> Optional[str]:
-    """English keyword rendering of a non-ASCII prompt. Returns None for
-    ASCII prompts and on any LLM failure (callers then match on the prompt's
-    own words, as before)."""
+    """English keyword rendering of a non-Latin-script prompt. Returns None
+    for English prompts (even with fancy punctuation) and on any LLM failure
+    (callers then match on the prompt's own words, as before)."""
     if prompt in _LABEL_HINTS_CACHE:
         return _LABEL_HINTS_CACHE[prompt]
     hints = None
-    if any(ord(c) > 127 for c in prompt):
+    if _has_non_latin_script(prompt):
         try:
             from core.llm_engine import get_provider
             instruction = (

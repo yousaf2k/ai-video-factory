@@ -99,6 +99,8 @@ export default function ProjectEditPage() {
     ),
     useCallback(() => {
       queryClient.invalidateQueries({ queryKey: ["project", projectId] });
+      queryClient.invalidateQueries({ queryKey: ["shots", projectId] });
+      queryClient.invalidateQueries({ queryKey: ["shot-refs", projectId] });
     }, [queryClient, projectId])
   );
 
@@ -886,6 +888,8 @@ export default function ProjectEditPage() {
                       projectId={projectId}
                       onUpdate={() => {
                         queryClient.invalidateQueries({ queryKey: ["project", projectId] });
+                        queryClient.invalidateQueries({ queryKey: ["shots", projectId] });
+                        queryClient.invalidateQueries({ queryKey: ["shot-refs", projectId] });
                       }}
                       onPromptChange={(promptKey, newPrompt) => {
                         const newCharacters = [...(story.characters || [])];
@@ -999,6 +1003,8 @@ export default function ProjectEditPage() {
                       projectId={projectId}
                       onUpdate={() => {
                         queryClient.invalidateQueries({ queryKey: ["project", projectId] });
+                        queryClient.invalidateQueries({ queryKey: ["shots", projectId] });
+                        queryClient.invalidateQueries({ queryKey: ["shot-refs", projectId] });
                       }}
                       onPromptChange={(promptKey, newPrompt) => {
                         const newProps = [...(story.props || [])];

@@ -72,8 +72,12 @@ def test_models_json_loads_all_providers(real_registry):
 
 
 def test_model_ids_from_file(real_registry):
-    assert model_registry.get_model_ids("zhipu") == ["glm-5.3", "glm-5.3-flash"]
-    assert model_registry.get_model_ids("openai") == ["gpt-4o", "gpt-5.1"]
+    assert model_registry.get_model_ids("zhipu") == [
+        "glm-5.4", "glm-5.3", "glm-5.3-flash", "glm-5.2"]
+    assert model_registry.get_model_ids("openai") == [
+        "gpt-4o", "gpt-5.1", "gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol",
+        "gpt-5.6-luna",
+    ]
     assert model_registry.get_model_ids("nope") == []
 
 
@@ -119,8 +123,9 @@ def test_map_thinking_level_mapped(real_registry):
 
 
 def test_map_thinking_level_null_unsupported(real_registry):
-    # deepseek-reasoner maps every level to null -> unsupported
-    assert model_registry.map_thinking_level("deepseek", "deepseek-reasoner", "high") is None
+    # claude-opus-5-5 maps off/minimal to null (always-on thinking,
+    # no minimal effort) -> unsupported
+    assert model_registry.map_thinking_level("anthropic", "claude-opus-5-5", "minimal") is None
 
 
 def test_map_thinking_level_custom_passthrough(real_registry):
@@ -146,7 +151,7 @@ def test_get_provider_base_url_setting_overrides_file(real_registry):
 
 def test_get_provider_default_model_from_file(real_registry):
     p = lle.get_provider("zhipu", config_module=_shim(ZHIPU_BASE_URL="", ZHIPU_MODEL=""))
-    assert p.model == "glm-5.3"  # first model in models.json
+    assert p.model == "glm-5.4"  # first model in models.json
     assert p.provider_key == "zhipu"
 
 
@@ -175,8 +180,9 @@ def test_zai_payload_uses_level_map(real_registry, monkeypatch):
     p = lle.get_provider("zhipu", config_module=_shim(
         ZHIPU_BASE_URL="", ZHIPU_MODEL="glm-5.3", ZHIPU_REASONING_EFFORT=lvl))
     p.ask("hi")
-    # zai format: enabled + the mapped effort value
-    assert cap.last["thinking"] == {"type": "enabled", "effort": glm_map[lvl]}
+    # zai format (docs.z.ai shape): thinking enabled + top-level reasoning_effort
+    assert cap.last["thinking"] == {"type": "enabled"}
+    assert cap.last["reasoning_effort"] == glm_map[lvl]
 
 
 def test_openai_payload_maps_off_to_none(real_registry, monkeypatch):
@@ -229,7 +235,7 @@ def test_missing_models_json_degrades_gracefully(monkeypatch):
         # get_provider falls back to class defaults
         p = lle.get_provider("strata", config_module=_shim(STRATA_BASE_URL="", STRATA_MODEL=""))
         assert p.base_url == "http://127.0.0.1:8080"  # StrataProvider ctor default
-        assert p.model == "strata"                    # get_provider fallback_model
+        assert p.model == "qwen3.8-flash-next"        # get_provider fallback_model
     finally:
         model_registry.load_models_config(force=True)
 

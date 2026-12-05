@@ -105,10 +105,12 @@ def test_streaming_non_200_raises(monkeypatch):
         p.ask("hi")
 
 
-def test_streaming_skips_reasoning_and_empty_deltas(monkeypatch, capsys, streaming_on):
-    # reasoning-only chunks (delta without content) produce no console output
+def test_streaming_prints_reasoning_to_console_but_excludes_from_return(monkeypatch, capsys, streaming_on):
+    # reasoning/thinking deltas stream to the console under [thinking] while
+    # staying out of the returned content string that the pipeline parses.
     lines = [
         "data: " + json.dumps({"choices": [{"delta": {"reasoning_content": "thinking..."}}]}),
+        "data: " + json.dumps({"choices": [{"delta": {"reasoning": " more thought"}}]}),
         "data: " + json.dumps({"choices": [{"delta": {"content": "answer"}}]}),
         "data: [DONE]",
     ]
@@ -121,8 +123,8 @@ def test_streaming_skips_reasoning_and_empty_deltas(monkeypatch, capsys, streami
 
     assert out == "answer"
     printed = capsys.readouterr().out
-    assert "thinking..." not in printed
-    assert "answer" in printed
+    assert "[thinking] thinking... more thought" in printed
+    assert "[output] answer" in printed
 
 
 def test_openai_sdk_streaming(monkeypatch, capsys, streaming_on):
@@ -166,6 +168,34 @@ def test_toggle_matches_config(monkeypatch):
     monkeypatch.setattr(config, "LLM_STREAM_TO_CONSOLE", True)
     p = ZAIProvider(api_key="k", model="glm-5.3")
     assert p._console_stream_enabled() is True
+
+
+def test_sse_stream_decodes_utf8_when_server_omits_charset(monkeypatch, streaming_on):
+    """Servers returning `Content-Type: text/event-stream` without `; charset=utf-8`
+    cause `requests` to default `response.encoding` to ISO-8859-1. `_post_chat`
+    must force UTF-8 so Urdu / non-ASCII text is not corrupted into mojibake."""
+    import io
+    import requests
+
+    urdu = "یہ پرانا کنواں خواہشیں پوری کرتا ہے — مگر قیمت مانگتا ہے۔"
+    body = (
+        f"data: {json.dumps({'choices': [{'delta': {'content': urdu}}]}, ensure_ascii=False)}\n\n"
+        "data: [DONE]\n\n"
+    ).encode("utf-8")
+
+    resp = requests.Response()
+    resp.status_code = 200
+    resp.headers["Content-Type"] = "text/event-stream"
+    resp.encoding = "ISO-8859-1"  # exact default requests sets for text/* without charset
+    resp.raw = io.BytesIO(body)
+
+    _Capture(monkeypatch, resp)
+
+    p = ZAIProvider(api_key="k", model="glm-5.3")
+    p.set_thinking_level("low")
+    out = p.ask("write urdu")
+
+    assert out == urdu
 
     monkeypatch.setattr(config, "LLM_STREAM_TO_CONSOLE", False)
     assert p._console_stream_enabled() is False

@@ -108,6 +108,21 @@ class ResolvedAssetRef(BaseModel):
     media: Optional[dict] = None
 
 
+class ProjectCharacterSheet(BaseModel):
+    """A character reference sheet image from a project's story."""
+    ref: str  # "p/{project_id}/{media_dir}/{filename}"
+    title: str  # e.g. "Mula Jutt" or "Mula Jutt (THEN)"
+    character_name: str
+    variant: str = "character"  # "character" | "then" | "now"
+    project_id: str
+    project_title: str
+    type: str = "image"
+    url: str
+    thumb_url: Optional[str] = None
+    size_bytes: int = 0
+    modified_at: Optional[str] = None
+
+
 class UpdateRefsRequest(BaseModel):
     refs: List[str]
 

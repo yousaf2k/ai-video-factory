@@ -59,6 +59,7 @@ docs/
 |----------|-------------|
 | [Workflow Guide](guides/WORKFLOW_GUIDE.md) ⭐ | Complete 7-step pipeline overview |
 | [Workflow Diagram](guides/WORKFLOW_DIAGRAM.md) | Visual system architecture |
+| [Story & Scene Pipeline Diagrams](guides/STORY_SCENE_PIPELINE_DIAGRAMS.md) | Flow + sequence diagrams of story → scene graph → shot planning, with every LLM call marked |
 | [Camera LoRA Guide](guides/CAMERA_LORA_GUIDE.md) ⭐ | Multi-camera LoRA system |
 | [ComfyUI Image Guide](guides/COMFYUI_IMAGE_GUIDE.md) / [QuickRef](guides/COMFYUI_IMAGE_QUICKREF.md) | Image generation setup |
 | [Video Length Guide](guides/VIDEO_LENGTH_GUIDE.md) / [QuickRef](guides/VIDEO_LENGTH_QUICKREF.md) / [Diagram](guides/VIDEO_LENGTH_DIAGRAM.md) | Video length configuration |

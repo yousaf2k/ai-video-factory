@@ -29,7 +29,9 @@ def test_zai_provider_sends_thinking_effort(monkeypatch):
                                       base_url="https://example.invalid",
                                       reasoning_effort="max")
     provider.ask("hi")
-    assert captured["json"]["thinking"] == {"type": "enabled", "effort": "max"}
+    # docs.z.ai shape: effort is a top-level reasoning_effort
+    assert captured["json"]["thinking"] == {"type": "enabled"}
+    assert captured["json"]["reasoning_effort"] == "max"
 
 
 def test_zai_provider_omits_thinking_when_unset(monkeypatch):
@@ -143,9 +145,10 @@ def test_effort_options_per_provider(client):
         return c["effort_options"], c["effort_supported"]
 
     # Models whose maps mark every level null -> nothing offered
-    assert options_for("deepseek", "deepseek-chat") == ([], False)
     assert options_for("openai", "gpt-4o") == ([], False)
-    assert options_for("deepseek", "deepseek-reasoner") == ([], False)
+    # DeepSeek V4 models: real off (mapped "disabled") + effort ladder
+    opts, ok = options_for("deepseek", "deepseek-flash")
+    assert ok and opts == config.THINKING_LEVELS
     # Reasoning model with a full map -> all standard levels
     opts, ok = options_for("openai", "gpt-5.1")
     assert ok and opts == config.THINKING_LEVELS

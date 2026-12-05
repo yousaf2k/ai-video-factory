@@ -35,3 +35,14 @@ class LLMLogListResponse(BaseModel):
     entries: List[LLMLogEntrySummary]
     total: int
     returned: int
+
+
+class LLMLogDeleteRequest(BaseModel):
+    """Batch delete request: ids of the log entries to remove"""
+    ids: List[str]
+
+
+class LLMLogDeleteResponse(BaseModel):
+    """Result of a single or batch log entry delete"""
+    message: str
+    deleted: int

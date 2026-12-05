@@ -991,6 +991,34 @@ def repair_batch_scene_ids(shots, scenes_batch, batch_num=1, total_batches=1):
     return shots
 
 
+_SHOT_OBJECT_KEYS = ('image_prompt', 'motion_prompt', 'video_prompt', 'camera', 'position')
+
+
+def _coerce_object_list(parsed):
+    """Return a non-empty list of dicts from a parsed JSON value, or None.
+
+    Accepts:
+    - a list of dicts (the normal shot/repair array),
+    - a wrapper dict like {"shots": [{...}, ...]},
+    - a single shot/repair dict (wrapped into [parsed]).
+
+    Rejects lists of strings/primitives (e.g. an inner `"characters": ["A", "B"]`
+    array mistakenly matched when an LLM omits outer `[` ... `]` brackets).
+    """
+    if isinstance(parsed, list):
+        if parsed and all(isinstance(item, dict) for item in parsed):
+            return parsed
+        return None
+    if isinstance(parsed, dict):
+        for key in ("shots", "repairs", "items", "data"):
+            val = parsed.get(key)
+            if isinstance(val, list) and val and all(isinstance(item, dict) for item in val):
+                return val
+        if any(k in parsed for k in _SHOT_OBJECT_KEYS):
+            return [parsed]
+    return None
+
+
 def extract_and_repair_json(response):
     """
     Extract JSON from LLM response and repair common issues.
@@ -999,10 +1027,10 @@ def extract_and_repair_json(response):
         response: Raw LLM response string
 
     Returns:
-        Parsed JSON object
+        List of parsed shot/repair dicts
 
     Raises:
-        ValueError: If JSON cannot be parsed after repair attempts
+        ValueError: If JSON cannot be parsed into a list of objects after repair attempts
     """
     if not response or not isinstance(response, str):
         raise ValueError("Response must be a non-empty string")
@@ -1019,8 +1047,28 @@ def extract_and_repair_json(response):
         response = response[:-3]
     response = response.strip()
 
+    # Handle responses that begin with `{` before `[` (or omit `[` altogether):
+    # - a wrapper object like `{"shots": [...]}`
+    # - a single shot object `{...}`
+    # - multiple unbracketed shot objects `{...}\n{...}` (NDJSON / missing outer brackets)
+    # Without this check, `response.find('[')` jumps inside the first shot object
+    # and extracts an inner list like `"characters": ["Bilal", "Mother"]`.
+    arr_idx = response.find('[')
+    obj_idx = response.find('{')
+    if obj_idx != -1 and (arr_idx == -1 or obj_idx < arr_idx):
+        try:
+            coerced = _coerce_object_list(json.loads(response))
+            if coerced is not None:
+                return coerced
+        except json.JSONDecodeError:
+            pass
+        recovered = extract_complete_objects(response)
+        if recovered:
+            logger.info(f"Extracted {len(recovered)} shot object(s) from unbracketed JSON response")
+            return recovered
+
     # Find JSON array start
-    start_idx = response.find('[')
+    start_idx = arr_idx
     if start_idx == -1:
         raise ValueError("No JSON array found in response")
 
@@ -1070,7 +1118,10 @@ def extract_and_repair_json(response):
 
     # Strategy 1: Try strict JSON parsing first
     try:
-        return json.loads(json_str)
+        coerced = _coerce_object_list(json.loads(json_str))
+        if coerced is not None:
+            return coerced
+        last_error = ValueError("Parsed JSON array did not contain shot objects")
     except json.JSONDecodeError as e:
         last_error = e
         logger.warning(f"JSON parsing failed: {e}, attempting repair...")
@@ -1078,7 +1129,9 @@ def extract_and_repair_json(response):
     # Strategy 2: Try json5 (more lenient parser)
     try:
         import json5
-        return json5.loads(json_str)
+        coerced = _coerce_object_list(json5.loads(json_str))
+        if coerced is not None:
+            return coerced
     except ImportError:
         logger.debug("json5 not available, skipping...")
     except Exception as e2:
@@ -1087,13 +1140,15 @@ def extract_and_repair_json(response):
     # Strategy 3: Apply regex-based repairs
     json_repaired = apply_json_repairs(json_str)
     try:
-        return json.loads(json_repaired)
+        coerced = _coerce_object_list(json.loads(json_repaired))
+        if coerced is not None:
+            return coerced
     except json.JSONDecodeError as e:
         logger.debug(f"Regex repair failed: {e}")
 
-    # Strategy 4: Extract individual objects as last resort
+    # Strategy 4: Extract individual objects from the full response as last resort
     try:
-        valid_objects = extract_complete_objects(json_str)
+        valid_objects = extract_complete_objects(response)
         if valid_objects:
             logger.info(f"Extracted {len(valid_objects)} valid shot objects from malformed JSON")
             return valid_objects
@@ -1192,8 +1247,8 @@ def extract_complete_objects(json_str):
                         obj_str = json_str[start:i+1]
                         try:
                             obj = json.loads(obj_str)
-                            # Validate it's a shot object
-                            if isinstance(obj, dict) and any(k in obj for k in ['image_prompt', 'motion_prompt', 'camera']):
+                            # Validate it's a shot or repair object
+                            if isinstance(obj, dict) and any(k in obj for k in _SHOT_OBJECT_KEYS):
                                 objects.append(obj)
                         except:
                             pass

@@ -161,13 +161,18 @@ export function ShotCard({
   projectDirector,
 }: ShotCardProps) {
   // Characters referenced by this shot (r2v/planner `characters` list, falling
-  // back to the single `character_name` used by FLFI2V shots)
-  const shotCharacters = (shot.characters?.length
-    ? shot.characters
-    : shot.character_name
-      ? [shot.character_name]
-      : []
-  ).filter(Boolean);
+  // back to the single `character_name` used by FLFI2V shots), deduplicated
+  const shotCharacters = Array.from(
+    new Set(
+      (shot.characters?.length
+        ? shot.characters
+        : shot.character_name
+          ? [shot.character_name]
+          : []
+      ).filter(Boolean)
+    )
+  );
+  const shotProps = Array.from(new Set((shot.props || []).filter(Boolean)));
 
   // Reference-sheet lookups: the owning scene's background image, plus each
   // chip's reference image resolved tolerantly against the story cast
@@ -1213,7 +1218,7 @@ export function ShotCard({
             );
           })}
           {/* Prop chips — hover previews in the shot box, click opens fullscreen */}
-          {(shot.props || []).filter(Boolean).map((name) => {
+          {shotProps.map((name) => {
             const propRef = propRefFor(name);
             return (
               <span

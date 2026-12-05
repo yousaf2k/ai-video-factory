@@ -3,6 +3,7 @@
  */
 import { useState, useCallback, useMemo, useEffect } from "react";
 import { ShotCard } from "./ShotCard";
+import { SceneVideoPreviewModal, extractPreviewClips } from "./SceneVideoPreviewModal";
 import { Shot, Scene, Character, Prop } from "@/types";
 import { useDirectors, useConfig } from "@/hooks/useDirectors";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -35,6 +36,7 @@ import {
   Clock,
   Mic,
   Music,
+  Play,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -108,6 +110,11 @@ export function ShotGrid({ shots, projectId, scenes, characters, props: storyPro
   const [isGroupingEnabled, setIsGroupingEnabled] = useState(true);
   const [activeSceneTab, setActiveSceneTab] = useState<string | "all">("all");
   const [expandedScenes, setExpandedScenes] = useState<Record<number, boolean>>({});
+  const [previewConfig, setPreviewConfig] = useState<{
+    title: string;
+    subtitle?: string;
+    shots: Shot[];
+  } | null>(null);
 
   const toggleSceneExpansion = (idx: number) => {
     setExpandedScenes((prev) => ({
@@ -389,6 +396,47 @@ export function ShotGrid({ shots, projectId, scenes, characters, props: storyPro
 
   const hasActiveFilters =
     filterNoImages || filterNoVideos || !!filterCamera || !!filterText.trim();
+
+  // Shots belonging to the currently selected scene tab (or all shots when
+  // "All Scenes" / ungrouped) for continuous video preview
+  const activeTabPreviewShots = useMemo(() => {
+    if (isGroupingEnabled && activeSceneTab !== "all") {
+      const targetSceneId = parseInt(activeSceneTab) - 1;
+      return shots.filter((s) => (s.scene_id ?? -1) === targetSceneId);
+    }
+    return shots;
+  }, [shots, isGroupingEnabled, activeSceneTab]);
+
+  const activeTabVideoCount = useMemo(
+    () => extractPreviewClips(activeTabPreviewShots, scenes).length,
+    [activeTabPreviewShots, scenes]
+  );
+
+  const openPreviewForCurrentTab = () => {
+    if (isGroupingEnabled && activeSceneTab !== "all") {
+      const sceneIdx = parseInt(activeSceneTab) - 1;
+      const scene = scenes?.[sceneIdx];
+      setPreviewConfig({
+        title: `Scene ${sceneIdx + 1} Preview`,
+        subtitle: scene?.location || undefined,
+        shots: activeTabPreviewShots,
+      });
+    } else {
+      setPreviewConfig({
+        title: "All Scenes Preview",
+        subtitle: `${scenes?.length ? `${scenes.length} scenes` : `${shots.length} shots`}`,
+        shots: activeTabPreviewShots,
+      });
+    }
+  };
+
+  const openPreviewForScene = (sceneIdx: number, scene: Scene | null, sceneShots: Shot[]) => {
+    setPreviewConfig({
+      title: `Scene ${sceneIdx + 1} Preview`,
+      subtitle: scene?.location || undefined,
+      shots: sceneShots,
+    });
+  };
 
   const toggleSelectAll = () => {
     if (selectedIndices.length === filteredShots.length) {
@@ -869,6 +917,23 @@ export function ShotGrid({ shots, projectId, scenes, characters, props: storyPro
           )}
         </div>
 
+        {/* Preview button when scene tabs are hidden (ungrouped / no scenes) */}
+        {(!isGroupingEnabled || !scenes || scenes.length === 0) && (
+          <button
+            onClick={openPreviewForCurrentTab}
+            disabled={activeTabVideoCount === 0}
+            className="flex items-center gap-1.5 text-sm px-3 py-1.5 border border-purple-500/40 text-purple-600 dark:text-purple-400 bg-purple-500/5 rounded-md hover:bg-purple-500/15 transition-colors shadow-sm disabled:opacity-40 disabled:pointer-events-none"
+            title={
+              activeTabVideoCount > 0
+                ? `Play ${activeTabVideoCount} rendered shot video${activeTabVideoCount === 1 ? "" : "s"} continuously`
+                : "No rendered shot videos to preview yet"
+            }
+          >
+            <Play className="w-4 h-4 fill-current" />
+            Preview{activeTabVideoCount > 0 ? ` (${activeTabVideoCount})` : ""}
+          </button>
+        )}
+
         {/* Add Shot */}
         <button
           onClick={() => openInsertModal(shots.length)}
@@ -1026,7 +1091,7 @@ export function ShotGrid({ shots, projectId, scenes, characters, props: storyPro
 
       {/* Scene Tabs (only if grouping enabled) */}
       {isGroupingEnabled && scenes && (
-        <div className="flex flex-wrap gap-1 mb-6 p-1 bg-muted/30 rounded-lg border">
+        <div className="flex flex-wrap items-center gap-1 mb-6 p-1 bg-muted/30 rounded-lg border">
           <button
             onClick={() => setActiveSceneTab("all")}
             className={cn(
@@ -1052,6 +1117,23 @@ export function ShotGrid({ shots, projectId, scenes, characters, props: storyPro
               Scene {idx + 1}
             </button>
           ))}
+          <button
+            onClick={openPreviewForCurrentTab}
+            disabled={activeTabVideoCount === 0}
+            className="ml-auto flex items-center gap-1.5 px-3.5 py-1.5 text-sm font-semibold rounded-md bg-purple-600 hover:bg-purple-500 text-white shadow-sm transition-colors disabled:opacity-40 disabled:pointer-events-none"
+            title={
+              activeTabVideoCount > 0
+                ? activeSceneTab === "all"
+                  ? `Play all ${activeTabVideoCount} rendered shot videos continuously`
+                  : `Play Scene ${activeSceneTab}'s ${activeTabVideoCount} rendered shot video${activeTabVideoCount === 1 ? "" : "s"} continuously`
+                : "No rendered shot videos in this selection yet"
+            }
+          >
+            <Play className="w-3.5 h-3.5 fill-current" />
+            {activeSceneTab === "all"
+              ? `Preview All (${activeTabVideoCount})`
+              : `Preview Scene ${activeSceneTab} (${activeTabVideoCount})`}
+          </button>
         </div>
       )}
 
@@ -1118,24 +1200,48 @@ export function ShotGrid({ shots, projectId, scenes, characters, props: storyPro
                         )}
                       </div>
                       {scene && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => sIdx !== null && toggleSceneExpansion(sIdx)}
-                          className="h-8 gap-1.5 text-muted-foreground hover:text-primary"
-                        >
-                          {sIdx !== null && expandedScenes[sIdx] ? (
-                            <>
-                              <ChevronDown className="w-4 h-4" />
-                              <span className="text-xs">Less Detail</span>
-                            </>
-                          ) : (
-                            <>
-                              <ChevronRight className="w-4 h-4" />
-                              <span className="text-xs">More Detail</span>
-                            </>
-                          )}
-                        </Button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {(() => {
+                            const sceneVideoCount = extractPreviewClips(groupShots, scenes).length;
+                            return (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                disabled={sceneVideoCount === 0}
+                                onClick={() =>
+                                  sIdx !== null && openPreviewForScene(sIdx, scene, groupShots)
+                                }
+                                className="h-8 gap-1.5 text-xs border-purple-500/30 text-purple-600 dark:text-purple-400 hover:bg-purple-500/10"
+                                title={
+                                  sceneVideoCount > 0
+                                    ? `Preview ${sceneVideoCount} rendered video${sceneVideoCount === 1 ? "" : "s"} in Scene ${(sIdx ?? 0) + 1}`
+                                    : "No rendered videos in this scene yet"
+                                }
+                              >
+                                <Play className="w-3.5 h-3.5 fill-current" />
+                                Preview ({sceneVideoCount})
+                              </Button>
+                            );
+                          })()}
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => sIdx !== null && toggleSceneExpansion(sIdx)}
+                            className="h-8 gap-1.5 text-muted-foreground hover:text-primary"
+                          >
+                            {sIdx !== null && expandedScenes[sIdx] ? (
+                              <>
+                                <ChevronDown className="w-4 h-4" />
+                                <span className="text-xs">Less Detail</span>
+                              </>
+                            ) : (
+                              <>
+                                <ChevronRight className="w-4 h-4" />
+                                <span className="text-xs">More Detail</span>
+                              </>
+                            )}
+                          </Button>
+                        </div>
                       )}
                     </div>
 
@@ -2315,6 +2421,15 @@ export function ShotGrid({ shots, projectId, scenes, characters, props: storyPro
           </div>
         </div>
       )}
+      {/* Continuous Scene Video Preview Popup */}
+      <SceneVideoPreviewModal
+        open={previewConfig !== null}
+        onClose={() => setPreviewConfig(null)}
+        title={previewConfig?.title || "Scene Preview"}
+        subtitle={previewConfig?.subtitle}
+        shots={previewConfig?.shots || []}
+        scenes={scenes}
+      />
     </div>
   );
 }
