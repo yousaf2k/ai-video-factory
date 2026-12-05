@@ -22,11 +22,16 @@ def test_styles_loader_missing_file(monkeypatch):
     assert config.load_background_styles() == []
 
 
-def test_apply_background_style_appends_at_end():
+def test_apply_background_style_prepends_at_start():
     prompt = background_sheet_prompt("a mountain village", "cinematic doc")
     styled = apply_background_style(prompt, "Studio Ghibli Style, hand-painted")
-    assert styled.startswith(prompt)
-    assert styled.endswith("Studio Ghibli Style, hand-painted")
+    assert styled.startswith("Studio Ghibli Style, hand-painted, ")
+    assert styled.endswith(prompt)
+    # Existing trailing punctuation does not double up
+    assert apply_background_style(prompt, "Studio Ghibli Style,").startswith(
+        "Studio Ghibli Style, Environment reference plate:"
+    )
+    assert apply_background_style("", "Studio Ghibli Style") == "Studio Ghibli Style"
 
 
 def test_apply_background_style_empty_is_noop():

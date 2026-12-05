@@ -22,6 +22,7 @@ import config
 from core.config_utils import update_env_config
 from web_ui.backend.models.asset import (
     AssetEntry, AssetLibraryInfo, AssetTreeNode, UploadResult, ResolvedAssetRef,
+    ProjectCharacterSheet,
     RenameAssetRequest, MoveAssetRequest, AdoptAssetRequest,
     CreateCategoryRequest, MoveCategoryRequest, RenameCategoryRequest,
     UpdateLibrariesRequest, UpdateRefsRequest, UseAsSourceRequest, ImportAssetRequest,
@@ -126,6 +127,21 @@ async def get_entry(ref: str = Query(..., description='Asset ref: "i/9f3ab21c" (
         if ref.startswith("p/"):
             return asset_service.resolve_ref(ref, probe=probe)
         return asset_service.get_entry(ref, probe=probe)
+    except Exception as e:
+        raise _http_error(e)
+
+
+@router.get("/projects/character-sheets", response_model=List[ProjectCharacterSheet])
+async def get_project_character_sheets(
+    exclude_project_id: Optional[str] = Query(None, description="Exclude sheets from this project ID"),
+    project_id: Optional[str] = Query(None, description="Filter to a single project ID"),
+):
+    """List character reference sheet images from projects as attachable refs."""
+    try:
+        return asset_service.list_project_character_sheets(
+            exclude_project_id=exclude_project_id,
+            project_id=project_id,
+        )
     except Exception as e:
         raise _http_error(e)
 

@@ -21,6 +21,7 @@ import type {
   AssetEntry,
   AssetUploadResult,
   ResolvedAssetRef,
+  ProjectCharacterSheet,
   AssetTextContent,
   AssetGenerationStatus,
   GenerateAssetRequest,
@@ -912,6 +913,20 @@ class ApiClient {
     return response.data;
   }
 
+  async getProjectCharacterSheets(
+    excludeProjectId?: string,
+    projectId?: string
+  ): Promise<ProjectCharacterSheet[]> {
+    const params: Record<string, string> = {};
+    if (excludeProjectId) params.exclude_project_id = excludeProjectId;
+    if (projectId) params.project_id = projectId;
+    const response = await this.client.get<ProjectCharacterSheet[]>(
+      '/api/assets/projects/character-sheets',
+      { params }
+    );
+    return response.data;
+  }
+
   async getAssetText(ref: string): Promise<AssetTextContent> {
     const response = await this.client.get<AssetTextContent>('/api/assets/content', { params: { ref } });
     return response.data;
@@ -963,9 +978,14 @@ class ApiClient {
   }
 
   // Logs
-  async listLLMLogs(limit = 200, order: 'asc' | 'desc' = 'desc'): Promise<LLMLogListResponse> {
+  async listLLMLogs(
+    limit = 200,
+    order: 'asc' | 'desc' = 'desc',
+    status?: string,
+    provider?: string
+  ): Promise<LLMLogListResponse> {
     const response = await this.client.get<LLMLogListResponse>('/api/logs/llm', {
-      params: { limit, order },
+      params: { limit, order, ...(status ? { status } : {}), ...(provider ? { provider } : {}) },
     });
     return response.data;
   }
@@ -977,6 +997,21 @@ class ApiClient {
 
   async clearLLMLogs(): Promise<{ message: string }> {
     const response = await this.client.delete<{ message: string }>('/api/logs/llm');
+    return response.data;
+  }
+
+  async deleteLLMLog(entryId: string): Promise<{ message: string; deleted: number }> {
+    const response = await this.client.delete<{ message: string; deleted: number }>(
+      `/api/logs/llm/${entryId}`
+    );
+    return response.data;
+  }
+
+  async deleteLLMLogs(ids: string[]): Promise<{ message: string; deleted: number }> {
+    const response = await this.client.post<{ message: string; deleted: number }>(
+      '/api/logs/llm/delete',
+      { ids }
+    );
     return response.data;
   }
 

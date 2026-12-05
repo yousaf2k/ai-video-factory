@@ -57,13 +57,23 @@ def test_build_openai():
 
 
 def test_build_zai():
-    assert thinking_formats.build("zai", "low") == {"thinking": {"type": "enabled", "effort": "low"}}
-    assert thinking_formats.build("zai", "off") == {"thinking": {"type": "disabled"}}
+    # docs.z.ai shape: thinking.type enabled + TOP-LEVEL reasoning_effort
+    assert thinking_formats.build("zai", "low") == {
+        "thinking": {"type": "enabled"}, "reasoning_effort": "low"}
+    # mapped explicit off mode (glm-5.2's map translates off -> disabled)
+    assert thinking_formats.build("zai", "disabled") == {"thinking": {"type": "disabled"}}
+    # hard off / unmapped off: GLM-5.3+ errors on "disabled", so send nothing
+    assert thinking_formats.build("zai", "off") == {}
 
 
 def test_build_deepseek():
-    assert thinking_formats.build("deepseek", "high") == {"thinking": {"type": "enabled"}}
+    # V4 models: thinking enabled + top-level reasoning_effort
+    assert thinking_formats.build("deepseek", "high") == {
+        "thinking": {"type": "enabled"}, "reasoning_effort": "high"}
+    # DeepSeek keeps a REAL off (unlike GLM-5.3+/Claude)
     assert thinking_formats.build("deepseek", "off") == {"thinking": {"type": "disabled"}}
+    # mapped off mode arrives as the literal "disabled" value
+    assert thinking_formats.build("deepseek", "disabled") == {"thinking": {"type": "disabled"}}
 
 
 def test_build_qwen_effort_support():
@@ -109,6 +119,29 @@ def test_build_openrouter_and_ant_ling():
     assert thinking_formats.build("openrouter", "off") == {}  # no off representation
     assert thinking_formats.build("ant-ling", "high") == {"reasoning": {"effort": "high"}}
     assert thinking_formats.build("ant-ling", "off") == {}
+
+
+def test_build_anthropic():
+    # Adaptive thinking: thinking.type=adaptive opts in (Sonnet/Haiku skip
+    # thinking without it), depth is output_config.effort (levels arrive
+    # already mapped to low/medium/high/xhigh/max via thinkingLevelMap)
+    assert thinking_formats.build("anthropic", "low") == {
+        "thinking": {"type": "adaptive"}, "output_config": {"effort": "low"}}
+    assert thinking_formats.build("anthropic", "xhigh") == {
+        "thinking": {"type": "adaptive"}, "output_config": {"effort": "xhigh"}}
+    # Mapped off modes (from thinkingLevelMap off->...) ship the thinking
+    # block alone: between_tools (Sonnet 5.5) and disabled (models that
+    # accept it — arriving here means the map says the model supports it)
+    assert thinking_formats.build("anthropic", "between_tools") == {
+        "thinking": {"type": "between_tools"}}
+    assert thinking_formats.build("anthropic", "disabled") == {
+        "thinking": {"type": "disabled"}}
+    # Unmapped off/none: no universal off — model default applies
+    assert thinking_formats.build("anthropic", "off") == {}
+    assert thinking_formats.build("anthropic", "none") == {}
+    # Custom effort values pass through verbatim
+    assert thinking_formats.build("anthropic", "turbo") == {
+        "thinking": {"type": "adaptive"}, "output_config": {"effort": "turbo"}}
 
 
 def test_build_unknown_format():
@@ -159,11 +192,14 @@ def test_deepseek_format_dispatch(real_registry, monkeypatch):
 
 
 def test_null_mapped_level_sends_nothing(real_registry, monkeypatch):
-    """glm-5.3's map marks medium/minimal/xhigh null -> nothing is sent."""
+    """A level mapped null (unsupported) sends nothing: opus maps
+    off/minimal to null (always-on thinking, no minimal effort)."""
     cap = _Capture(monkeypatch)
-    p = lle.get_provider("zhipu", config_module=_shim(
-        ZHIPU_BASE_URL="", ZHIPU_MODEL="glm-5.3", ZHIPU_REASONING_EFFORT="medium"))
+    p = lle.get_provider("anthropic", config_module=_shim(
+        ANTHROPIC_BASE_URL="", ANTHROPIC_MODEL="claude-opus-5-5",
+        ANTHROPIC_API_KEY="k", ANTHROPIC_THINKING_LEVEL="minimal"))
     p.ask("hi")
+    assert "output_config" not in cap.last
     assert "thinking" not in cap.last
 
 
@@ -221,23 +257,35 @@ def test_lmstudio_openai_format_off_sends_none(real_registry, monkeypatch):
     assert cap.last.get("reasoning_effort") == "none"
 
 
-def test_strata_openai_format_levels_real_file(real_registry, monkeypatch):
-    """The user's live strata model (qwen3.8-flash-next on Strata, openai
-    format): every dropdown level lands as reasoning_effort in the request."""
+def test_strata_flash_next_format_real_file(real_registry, monkeypatch):
+    """The user's live strata model (qwen3.8-flash-next): thinking toggles
+    via chat_template_kwargs (local servers ignore top-level
+    enable_thinking), effort is top-level reasoning_effort — the template
+    only accepts xhigh/medium/low (others are nulled in models.json)."""
     cap = _Capture(monkeypatch)
-    # off -> reasoning_effort "none" (openai format has no enable_thinking)
+    # off (mapped "off") -> enable_thinking false, no effort
     p = lle.get_provider("strata", config_module=_shim(
-        STRATA_BASE_URL="", STRATA_MODEL="qwen3.8-flash-next-coder-iq1_m",
+        STRATA_BASE_URL="", STRATA_MODEL="qwen3.8-flash-next",
         STRATA_THINKING_LEVEL="off"))
     p.ask("hi")
-    assert cap.last.get("reasoning_effort") == "none"
-    assert "enable_thinking" not in cap.last
+    assert cap.last["chat_template_kwargs"] == {"enable_thinking": False}
+    assert "reasoning_effort" not in cap.last
 
-    # levels -> reasoning_effort passed through verbatim (identity map)
-    for level, expected in (("low", "low"), ("medium", "medium"), ("high", "high")):
+    # accepted levels -> enable_thinking true + reasoning_effort
+    for level, expected in (("low", "low"), ("medium", "medium"), ("xhigh", "xhigh")):
         p = lle.get_provider("strata", config_module=_shim(
-            STRATA_BASE_URL="", STRATA_MODEL="qwen3.8-flash-next-coder-iq1_m",
+            STRATA_BASE_URL="", STRATA_MODEL="qwen3.8-flash-next",
             STRATA_THINKING_LEVEL=level))
         p.ask("hi")
+        assert cap.last["chat_template_kwargs"] == {"enable_thinking": True}, level
         assert cap.last.get("reasoning_effort") == expected, level
-        assert "enable_thinking" not in cap.last
+
+    # high/max/minimal are not template-supported (null map) -> nothing sent;
+    # thinking stays on at the model's default effort (xhigh)
+    for level in ("high", "max", "minimal"):
+        p = lle.get_provider("strata", config_module=_shim(
+            STRATA_BASE_URL="", STRATA_MODEL="qwen3.8-flash-next",
+            STRATA_THINKING_LEVEL=level))
+        p.ask("hi")
+        assert "reasoning_effort" not in cap.last, level
+        assert "chat_template_kwargs" not in cap.last, level

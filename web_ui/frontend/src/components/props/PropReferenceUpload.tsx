@@ -142,6 +142,7 @@ export default function PropReferenceUpload({
         onUpdate();
       }
 
+      toast.success('Updated prop reference photo');
       console.log(`Prop reference uploaded:`, result.image_path);
     } catch (error) {
       console.error(`Error uploading prop reference:`, error);
@@ -149,7 +150,7 @@ export default function PropReferenceUpload({
     } finally {
       setUploading(false);
     }
-  }, [projectId, propIndex, onUpdate]);
+  }, [projectId, propIndex, onUpdate, onBeforeUpload]);
 
   const handleDrop = useCallback((e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -161,6 +162,7 @@ export default function PropReferenceUpload({
 
   const handleFileSelect = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (file) {
       handleUpload(file);
     }

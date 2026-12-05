@@ -109,6 +109,12 @@ class TestCanonicalizeNameList:
         assert canonicalize_name_list(["Chi She", "", "  "], CAST)[0] == \
             ["Chi She (Red Snake)"]
 
+    def test_deduplicates_resolved_and_duplicate_entries(self):
+        canonical, changed = canonicalize_name_list(
+            ["Chi She", "Chi She (Red Snake)", "Xu Xian", "Xu Xian"], CAST)
+        assert canonical == ["Chi She (Red Snake)", "Xu Xian"]
+        assert changed is True
+
 
 class TestCanonicalizeSceneCast:
     def test_characters_string_canonicalized(self):

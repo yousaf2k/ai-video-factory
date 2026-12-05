@@ -626,9 +626,13 @@ async def upload_character_reference(
         # Character references flow to shots as asset references — attach the
         # uploaded image to the character's shots so generation picks it up from
         # reference_asset_ids instead of name matching.
+        # In r2v projects sync_shot_video_refs supersedes sync_character_asset_refs.
         if variant == "character":
             try:
-                project_manager.sync_character_asset_refs(project_id)
+                if (project_manager.load_project(project_id) or {}).get('video_generation_type') == 'r2v':
+                    project_manager.sync_shot_video_refs(project_id)
+                else:
+                    project_manager.sync_character_asset_refs(project_id)
             except Exception as sync_err:
                 logger.warning(f"Could not sync character asset refs after upload: {sync_err}")
 
@@ -753,16 +757,15 @@ async def use_asset_as_character_reference(
         story_data = project_manager.update_story_safely(project_id, set_character_ref) or story_data
 
         # Same attachment flow as uploads: character refs flow to shots as
-        # asset references (the r2v video-ref sync no-ops elsewhere)
+        # asset references (r2v -> sync_shot_video_refs, i2v/t2v -> sync_character_asset_refs)
         if variant == "character":
             try:
-                project_manager.sync_character_asset_refs(project_id)
+                if (project_manager.load_project(project_id) or {}).get('video_generation_type') == 'r2v':
+                    project_manager.sync_shot_video_refs(project_id)
+                else:
+                    project_manager.sync_character_asset_refs(project_id)
             except Exception as sync_err:
                 logger.warning(f"Could not sync character asset refs after asset pick: {sync_err}")
-        try:
-            project_manager.sync_shot_video_refs(project_id)
-        except Exception as sync_err:
-            logger.warning(f"Could not sync r2v video refs after character asset pick: {sync_err}")
 
         # Broadcast update
         from web_ui.backend.websocket.manager import manager

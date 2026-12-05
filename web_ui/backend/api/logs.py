@@ -4,7 +4,12 @@ Logs API endpoints - structured view of LLM calls (input/output)
 from typing import Optional
 from fastapi import APIRouter, HTTPException, Query
 
-from web_ui.backend.models.log import LLMLogEntryDetail, LLMLogListResponse
+from web_ui.backend.models.log import (
+    LLMLogDeleteRequest,
+    LLMLogDeleteResponse,
+    LLMLogEntryDetail,
+    LLMLogListResponse,
+)
 from web_ui.backend.services.log_service import get_log_service
 
 router = APIRouter(prefix="/api/logs", tags=["logs"])
@@ -60,5 +65,33 @@ async def clear_llm_logs():
     try:
         log_service.clear_llm_logs()
         return {"message": "LLM call log cleared"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.delete("/llm/{entry_id}")
+async def delete_llm_log(entry_id: str):
+    """
+    Delete a single LLM call log entry by id.
+    """
+    try:
+        deleted = log_service.delete_llm_logs([entry_id])
+        if deleted == 0:
+            raise HTTPException(status_code=404, detail=f"Log entry {entry_id} not found")
+        return {"message": f"Deleted {deleted} log entry", "deleted": deleted}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/llm/delete", response_model=LLMLogDeleteResponse)
+async def delete_llm_logs(request: LLMLogDeleteRequest):
+    """
+    Delete multiple LLM call log entries by id (selected rows).
+    """
+    try:
+        deleted = log_service.delete_llm_logs(request.ids)
+        return LLMLogDeleteResponse(message=f"Deleted {deleted} log entries", deleted=deleted)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

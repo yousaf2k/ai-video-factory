@@ -73,7 +73,8 @@ def test_zai_raw_request_response_logged(monkeypatch):
     body = raw_req["body"]
     assert body["model"] == "glm-5.3"
     assert body["messages"][0]["content"] == "hello"
-    assert body["thinking"] == {"type": "enabled", "effort": "low"}
+    assert body["thinking"] == {"type": "enabled"}
+    assert body["reasoning_effort"] == "low"
 
     raw_res = cap.record.get("raw_response")
     assert raw_res and raw_res["status"] == 200

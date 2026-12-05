@@ -9,6 +9,7 @@ Covers:
 - detail lookup (full prompt + output) and missing ids
 - corrupt JSONL lines are tolerated
 - clear empties the log
+- single/batch deletion of selected entries (file rewrite + cache refresh)
 """
 import json
 import os
@@ -168,3 +169,51 @@ class TestLogService:
         ok_entries, total = service.list_llm_logs(status="success")
         assert total == 1
         assert ok_entries[0].prompt_preview == "ok"
+
+    def test_delete_selected_entries(self, service, log_file):
+        _record_success("keep-1", "a", 1.0)
+        _record_success("drop", "b", 1.0)
+        _record_success("keep-2", "c", 1.0)
+        all_entries, _ = service.list_llm_logs(order="asc")
+        drop_id = all_entries[1].id
+
+        deleted = service.delete_llm_logs([drop_id])
+        assert deleted == 1
+
+        remaining, total = service.list_llm_logs(order="asc")
+        assert total == 2
+        assert [e.prompt_preview for e in remaining] == ["keep-1", "keep-2"]
+        # the file itself was rewritten without the entry
+        assert len(log_file.read_text(encoding="utf-8").splitlines()) == 2
+
+    def test_delete_batch_and_missing_ids(self, service):
+        _record_success("one", "a", 1.0)
+        _record_success("two", "b", 1.0)
+        _record_success("three", "c", 1.0)
+        entries, _ = service.list_llm_logs(order="asc")
+
+        deleted = service.delete_llm_logs([entries[0].id, entries[2].id, "missing-id"])
+        assert deleted == 2
+
+        remaining, total = service.list_llm_logs(order="asc")
+        assert total == 1
+        assert remaining[0].prompt_preview == "two"
+
+    def test_delete_caches_are_refreshed(self, service):
+        # Deleting must invalidate/refresh the mtime+size cache so a delete of
+        # identical size is still visible on the next read.
+        _record_success("aaaa", "x", 1.0)
+        _record_success("bbbb", "y", 1.0)
+        entries, _ = service.list_llm_logs(order="asc")
+
+        assert service.delete_llm_logs([entries[0].id]) == 1
+        entries2, total = service.list_llm_logs(order="asc")
+        assert total == 1
+        assert entries2[0].prompt_preview == "bbbb"
+
+    def test_delete_noop_cases(self, service):
+        _record_success("solo", "a", 1.0)
+        assert service.delete_llm_logs([]) == 0
+        assert service.delete_llm_logs(["missing-id"]) == 0
+        _, total = service.list_llm_logs()
+        assert total == 1

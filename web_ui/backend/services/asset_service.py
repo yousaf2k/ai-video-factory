@@ -1018,6 +1018,122 @@ class AssetService:
                 })
         return entries
 
+    def list_project_character_sheets(
+        self,
+        exclude_project_id: Optional[str] = None,
+        project_id: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """Character reference sheet images across projects (newest project first).
+
+        Reads each project's story.json and returns existing character reference
+        images (character / then / now variants) as resolvable project-media refs
+        (`p/{project_id}/{media_dir}/{filename}`), labeled with character name
+        and project title.
+        """
+        projects_root = config.ABS_PROJECTS_DIR
+        if not os.path.isdir(projects_root):
+            return []
+
+        if project_id:
+            project_ids = [project_id] if os.path.isdir(os.path.join(projects_root, project_id)) else []
+        else:
+            project_ids = sorted(
+                (
+                    d for d in os.listdir(projects_root)
+                    if d != exclude_project_id and os.path.isdir(os.path.join(projects_root, d))
+                ),
+                reverse=True,
+            )
+
+        variant_fields = (
+            ("character", "character_reference_image_path"),
+            ("then", "then_reference_image_path"),
+            ("now", "now_reference_image_path"),
+        )
+
+        entries: List[Dict[str, Any]] = []
+        seen_keys: Set[Tuple[str, str, str]] = set()
+
+        for pid in project_ids:
+            pdir = os.path.join(projects_root, pid)
+            story_path = os.path.join(pdir, "story.json")
+            if not os.path.isfile(story_path):
+                continue
+            try:
+                with open(story_path, "r", encoding="utf-8") as fh:
+                    story = json.load(fh)
+            except (OSError, ValueError):
+                continue
+            if not isinstance(story, dict):
+                continue
+
+            characters = story.get("characters") or []
+            if not characters:
+                continue
+
+            project_title = (story.get("title") or "").strip()
+            if not project_title:
+                meta_path = os.path.join(pdir, f"{pid}_meta.json")
+                if os.path.isfile(meta_path):
+                    try:
+                        with open(meta_path, "r", encoding="utf-8") as mf:
+                            meta = json.load(mf)
+                        idea = (meta.get("idea") or "").strip()
+                        if idea:
+                            project_title = idea.splitlines()[0][:80].strip()
+                    except (OSError, ValueError):
+                        pass
+            if not project_title:
+                project_title = pid
+
+            for char in characters:
+                if not isinstance(char, dict):
+                    continue
+                char_name = (char.get("name") or "").strip() or "Character"
+                for variant, field in variant_fields:
+                    raw_path = (char.get(field) or "").strip()
+                    if not raw_path:
+                        continue
+                    norm = raw_path.replace("\\", "/")
+                    parts = [p for p in norm.split("/") if p]
+                    if len(parts) < 2:
+                        continue
+                    media_dir, filename = parts[-2], parts[-1]
+                    if media_dir not in PROJECT_MEDIA_DIRS:
+                        continue
+                    full = os.path.join(pdir, media_dir, filename)
+                    if not os.path.isfile(full):
+                        continue
+                    ref = f"p/{pid}/{media_dir}/{filename}"
+                    dedup_key = (ref, char_name, variant)
+                    if dedup_key in seen_keys:
+                        continue
+                    seen_keys.add(dedup_key)
+                    try:
+                        st = os.stat(full)
+                        size = st.st_size
+                        modified = datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds")
+                    except OSError:
+                        size, modified = 0, None
+
+                    title = char_name if variant == "character" else f"{char_name} ({variant.upper()})"
+                    url = f"/api/projects/{pid}/{media_dir}/{filename}"
+                    entries.append({
+                        "ref": ref,
+                        "title": title,
+                        "character_name": char_name,
+                        "variant": variant,
+                        "project_id": pid,
+                        "project_title": project_title,
+                        "type": "image",
+                        "url": url,
+                        "thumb_url": url,
+                        "size_bytes": size,
+                        "modified_at": modified,
+                    })
+
+        return entries
+
 
 def probe_media(path: str, asset_type: str) -> Dict[str, Any]:
     """Best-effort ffprobe: width/height (images/videos) and duration (audio/video)."""

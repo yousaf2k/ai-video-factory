@@ -33,6 +33,13 @@ def test_ascii_prompt_skips_llm():
         gp.assert_not_called()
 
 
+def test_english_prompt_with_unicode_punctuation_skips_llm():
+    prompt = "Mula Jutt — Season 1’s “Masked Mehfil” at a café… (16×9)"
+    with mock.patch("core.llm_engine.get_provider") as gp:
+        assert fis._label_hints_for_prompt(prompt) is None
+        gp.assert_not_called()
+
+
 def test_non_ascii_prompt_gets_hints():
     with mock.patch("core.llm_engine.get_provider") as gp:
         gp.return_value.ask.return_value = (

@@ -393,6 +393,7 @@ export interface GlobalConfig {
   // Write-only secrets are exposed as "<field>_set" flags
   gemini_api_key_set?: boolean;
   openai_api_key_set?: boolean;
+  anthropic_api_key_set?: boolean;
   zhipu_api_key_set?: boolean;
   qwen_api_key_set?: boolean;
   kimi_api_key_set?: boolean;
@@ -845,6 +846,20 @@ export interface ResolvedAssetRef {
   modified_at?: string | null;
   added_at?: string | null;
   media?: { width?: number; height?: number; duration_sec?: number } | null;
+}
+
+export interface ProjectCharacterSheet {
+  ref: string;
+  title: string;
+  character_name: string;
+  variant: 'character' | 'then' | 'now';
+  project_id: string;
+  project_title: string;
+  type: 'image';
+  url: string;
+  thumb_url?: string | null;
+  size_bytes?: number;
+  modified_at?: string | null;
 }
 
 // ===== LLM call logs (Logs page) =====

@@ -49,21 +49,23 @@ import { FLOW_MODELS, FLOW_OUTPUTS, DEFAULT_FLOW_MODEL, DEFAULT_FLOW_OUTPUTS } f
 // ---------------------------------------------------------------------------
 const EDITABLE_KEYS = [
   "llm_provider", "gemini_model", "gemini_base_url", "openai_model",
-  "openai_base_url", "qwen_model", "qwen_base_url", "kimi_model",
+  "openai_base_url", "anthropic_model", "anthropic_base_url",
+  "qwen_model", "qwen_base_url", "kimi_model",
   "kimi_base_url", "zhipu_model", "zhipu_base_url",
   "deepseek_model", "deepseek_base_url", "ollama_base_url", "ollama_model",
   "lmstudio_base_url", "lmstudio_model", "strata_base_url", "strata_model",
   "llm_max_tokens", "shot_generation_batch_size", "max_parallel_batch_threads",
   // Per-provider generation tuning overrides (blank = inherit the global value)
-  ...(["gemini", "openai", "zhipu", "qwen", "kimi", "deepseek", "ollama", "lmstudio", "strata"].flatMap(
+  ...(["gemini", "openai", "anthropic", "zhipu", "qwen", "kimi", "deepseek", "ollama", "lmstudio", "strata"].flatMap(
     (p) => [`${p}_max_tokens`, `${p}_shot_batch_size`, `${p}_parallel_batch_threads`]
   )),
   // Thinking / reasoning effort per provider (custom values pass through)
   "zhipu_reasoning_effort", "openai_reasoning_effort", "gemini_thinking_level",
+  "anthropic_thinking_level",
   "deepseek_thinking_level", "qwen_thinking_level", "kimi_thinking_level",
   "ollama_thinking_level", "lmstudio_thinking_level",
   "strata_thinking_level",
-  "gemini_api_key", "openai_api_key", "zhipu_api_key", "qwen_api_key",
+  "gemini_api_key", "openai_api_key", "anthropic_api_key", "zhipu_api_key", "qwen_api_key",
   "kimi_api_key", "deepseek_api_key", "elevenlabs_api_key",
   "image_generation_mode", "image_workflow", "video_generation_mode",
   "video_workflow", "soundfx_workflow", "prompt_mode",
@@ -103,7 +105,7 @@ const NUMERIC_KEYS = new Set([
 
 // Secret fields: sent as-is; the backend ignores empty values ("keep key").
 const SECRET_KEYS = new Set([
-  "gemini_api_key", "openai_api_key", "zhipu_api_key", "qwen_api_key",
+  "gemini_api_key", "openai_api_key", "anthropic_api_key", "zhipu_api_key", "qwen_api_key",
   "kimi_api_key", "deepseek_api_key", "elevenlabs_api_key",
 ]);
 
@@ -111,13 +113,14 @@ const DEFAULTS: Record<string, string | number | boolean> = {
   llm_provider: "gemini",
   gemini_model: "gemini-3.5-flash-lite",
   openai_model: "gpt-4o",
+  anthropic_model: "claude-sonnet-5-5",
   qwen_model: "qwen-max",
   kimi_model: "kimi-labs",
-  zhipu_model: "glm-5.3",
-  deepseek_model: "deepseek-chat",
+  zhipu_model: "glm-5.4",
+  deepseek_model: "deepseek-flash",
   ollama_model: "llama2",
   lmstudio_model: "lmstudio-community/qwen2",
-  strata_model: "strata",
+  strata_model: "qwen3.8-flash-next",
   llm_max_tokens: 16384,
   shot_generation_batch_size: 1,
   max_parallel_batch_threads: 5,
@@ -306,7 +309,11 @@ function RegistryModelInput({ provider, label, placeholder, cfg, config, onChang
   const registryModels: string[] = (config?.models_registry as Record<string, string[]> | undefined)?.[provider] || [];
   const current = String(cfg[`${provider}_model`] ?? "");
   const CUSTOM = "__custom__";
-  const isCustom = current !== "" && !registryModels.includes(current);
+  // Custom mode is an explicit user choice ("Custom…" in the dropdown) OR
+  // derived from an unlisted saved value — deriving it from the value alone
+  // makes the Custom… item unclickable while a registry model is selected
+  const [customMode, setCustomMode] = useState(false);
+  const isCustom = customMode || (current !== "" && !registryModels.includes(current));
 
   if (!registryModels.length) {
     return (
@@ -326,7 +333,12 @@ function RegistryModelInput({ provider, label, placeholder, cfg, config, onChang
         label={label}
         value={isCustom ? CUSTOM : current}
         onChange={(v) => {
-          if (v === CUSTOM) return; // pick Custom… then type below
+          if (v === CUSTOM) {
+            // Switch to the free-text input, prefilled with the current model
+            setCustomMode(true);
+            return;
+          }
+          setCustomMode(false);
           onChange(v);
         }}
         options={[
@@ -341,8 +353,69 @@ function RegistryModelInput({ provider, label, placeholder, cfg, config, onChang
           value={current}
           onChange={onChange}
           placeholder={placeholder}
+          hint="Not in models.json — sent verbatim."
         />
       )}
+    </>
+  );
+}
+
+// Thinking / reasoning level picker: dropdown of standard levels (mapped to
+// each model's real values via models.json) + "Custom…" passthrough.
+function ThinkingLevelInput({ provider, field, opts, cfg, config, onChange }: {
+  provider: string;
+  field: string;
+  opts: string[];
+  cfg: Record<string, unknown>;
+  config?: { thinking_level_maps?: Record<string, Record<string, Record<string, string | null>>> } | null;
+  onChange: (v: string) => void;
+}) {
+  const CUSTOM = "__custom__";
+  // Same rule as RegistryModelInput: Custom… is an explicit mode switch, not
+  // just a value derivation, or the item would be unclickable
+  const [customMode, setCustomMode] = useState(false);
+  const current = String(cfg[field] ?? "");
+  const isCustom = customMode || (current !== "" && !opts.includes(current));
+  // Hide levels the selected model doesn't support: a null in its
+  // thinkingLevelMap (models.json) means "unsupported". Models without
+  // a map entry (custom ids) keep every level (values pass through).
+  const selectedModel = String(cfg[`${provider}_model`] ?? "");
+  const levelMap = config?.thinking_level_maps?.[provider]?.[selectedModel];
+  const supported = levelMap
+    ? opts.filter((lvl) => levelMap[lvl] !== null)
+    : opts;
+  const hint = supported.length === 0
+    ? "The selected model doesn't support thinking levels."
+    : `Standard levels for every provider — mapped to each model's real values via models.json (unsupported levels send nothing).`;
+  return (
+    <>
+      <SelectInput
+        label="Thinking / Reasoning Level"
+        value={isCustom ? CUSTOM : (current || "default")}
+        onChange={(v) => {
+          if (v === CUSTOM) {
+            setCustomMode(true);
+            return;
+          }
+          setCustomMode(false);
+          onChange(v);
+        }}
+        options={[
+          { value: "default", label: "Default (model decides)" },
+          ...supported
+            .filter((o) => o !== "default")
+            .map((o) => ({ value: o, label: o.charAt(0).toUpperCase() + o.slice(1) })),
+          { value: CUSTOM, label: "Custom…" },
+        ]}
+        hint={hint}
+      />
+      <TextInput
+        label="Custom Thinking Level"
+        value={isCustom ? current : ""}
+        onChange={onChange}
+        placeholder="e.g. none, minimal, turbo — passed to the API verbatim"
+        hint="Overrides the dropdown when filled."
+      />
     </>
   );
 }
@@ -603,6 +676,7 @@ export default function ConfigPage() {
               options={[
                 { value: "gemini", label: "Google Gemini" },
                 { value: "openai", label: "OpenAI (ChatGPT)" },
+                { value: "anthropic", label: "Claude (Anthropic)" },
                 { value: "zhipu", label: "Zhipu AI" },
                 { value: "deepseek", label: "DeepSeek" },
                 { value: "qwen", label: "Qwen (Alibaba Cloud)" },
@@ -626,15 +700,13 @@ export default function ConfigPage() {
               />
             )}
             {selectedProvider === "zhipu" && (
-              <SelectInput
+              <RegistryModelInput
+                provider="zhipu"
                 label="Zhipu Model"
-                value={String(cfg.zhipu_model || "glm-5.3")}
+                placeholder="glm-5.4"
+                cfg={cfg as Record<string, unknown>}
+                config={config}
                 onChange={(v) => set("zhipu_model", v)}
-                options={[
-                  { value: "glm-5.3", label: "GLM-5.3 (quality)" },
-                  { value: "glm-5.3-flash", label: "GLM-5.3-Flash (fast)" },
-                ]}
-                hint="GLM-5.3 for quality, GLM-5.3-Flash for speed."
               />
             )}
             {selectedProvider === "openai" && (
@@ -647,11 +719,21 @@ export default function ConfigPage() {
                 onChange={(v) => set("openai_model", v)}
               />
             )}
+            {selectedProvider === "anthropic" && (
+              <RegistryModelInput
+                provider="anthropic"
+                label="Claude Model"
+                placeholder="claude-sonnet-5-5"
+                cfg={cfg as Record<string, unknown>}
+                config={config}
+                onChange={(v) => set("anthropic_model", v)}
+              />
+            )}
             {selectedProvider === "deepseek" && (
               <RegistryModelInput
                 provider="deepseek"
                 label="DeepSeek Model"
-                placeholder="deepseek-chat"
+                placeholder="deepseek-flash"
                 cfg={cfg as Record<string, unknown>}
                 config={config}
                 onChange={(v) => set("deepseek_model", v)}
@@ -715,45 +797,15 @@ export default function ConfigPage() {
             const thinkingField = config?.thinking_config_fields?.[selectedProvider];
             const thinkingOpts = config?.thinking_options?.[selectedProvider] || [];
             if (!thinkingField) return null;
-            const CUSTOM = "__custom__";
-            const current = String((cfg as Record<string, unknown>)[thinkingField] ?? "");
-            const isCustom = current !== "" && !thinkingOpts.includes(current);
-            // Hide levels the selected model doesn't support: a null in its
-            // thinkingLevelMap (models.json) means "unsupported". Models without
-            // a map entry (custom ids) keep every level (values pass through).
-            const selectedModel = String(
-              (cfg as Record<string, unknown>)[`${selectedProvider}_model`] ?? "");
-            const levelMap = config?.thinking_level_maps?.[selectedProvider]?.[selectedModel];
-            const supported = levelMap
-              ? thinkingOpts.filter((lvl) => levelMap[lvl] !== null)
-              : thinkingOpts;
-            const hint = supported.length === 0
-              ? "The selected model doesn't support thinking levels."
-              : `Standard levels for every provider — mapped to each model's real values via models.json (unsupported levels send nothing).`;
             return (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4 pt-4 border-t">
-                <SelectInput
-                  label="Thinking / Reasoning Level"
-                  value={isCustom ? CUSTOM : (current || "default")}
-                  onChange={(v) => {
-                    if (v === CUSTOM) return; // pick Custom… then type below
-                    set(thinkingField, v);
-                  }}
-                  options={[
-                    { value: "default", label: "Default (model decides)" },
-                    ...supported
-                      .filter((o) => o !== "default")
-                      .map((o) => ({ value: o, label: o.charAt(0).toUpperCase() + o.slice(1) })),
-                    { value: CUSTOM, label: "Custom…" },
-                  ]}
-                  hint={hint}
-                />
-                <TextInput
-                  label="Custom Thinking Level"
-                  value={isCustom ? current : ""}
+                <ThinkingLevelInput
+                  provider={selectedProvider}
+                  field={thinkingField}
+                  opts={thinkingOpts}
+                  cfg={cfg as Record<string, unknown>}
+                  config={config}
                   onChange={(v) => set(thinkingField, v)}
-                  placeholder="e.g. none, minimal, turbo — passed to the API verbatim"
-                  hint="Overrides the dropdown when filled."
                 />
               </div>
             );
@@ -794,6 +846,22 @@ export default function ConfigPage() {
                   value={String(cfg.openai_api_key || "")}
                   onChange={(v) => set("openai_api_key", v)}
                   isSet={config?.openai_api_key_set}
+                />
+              </>
+            )}
+            {selectedProvider === "anthropic" && (
+              <>
+                <TextInput
+                  label="Anthropic Base URL"
+                  value={String(cfg.anthropic_base_url || "")}
+                  onChange={(v) => set("anthropic_base_url", v)}
+                  placeholder="https://api.anthropic.com"
+                />
+                <SecretInput
+                  label="Anthropic API Key"
+                  value={String(cfg.anthropic_api_key || "")}
+                  onChange={(v) => set("anthropic_api_key", v)}
+                  isSet={config?.anthropic_api_key_set}
                 />
               </>
             )}

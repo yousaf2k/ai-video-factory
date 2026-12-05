@@ -112,19 +112,25 @@ def canonicalize_name_list(raw_names, story_names):
 
     Returns (canonical_names, changed): each raw name is replaced by its
     story display name when it resolves and differs; unresolved names are
-    kept verbatim. `changed` is True when any name was rewritten."""
+    kept verbatim; duplicates (including two variants resolving to the same
+    canonical name) are collapsed while preserving first-seen order.
+    `changed` is True when any name was rewritten or deduplicated."""
     result = []
+    seen = set()
     changed = False
     for raw in raw_names or []:
         raw = (raw or "").strip()
         if not raw:
             continue
         resolved = resolve_character_name(raw, story_names)
+        entry = resolved if resolved else raw
         if resolved and resolved != raw:
-            result.append(resolved)
             changed = True
-        else:
-            result.append(raw)
+        if entry in seen:
+            changed = True
+            continue
+        seen.add(entry)
+        result.append(entry)
     return result, changed
 
 

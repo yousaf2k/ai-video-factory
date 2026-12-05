@@ -271,28 +271,54 @@ class LLMProvider(ABC):
         if text:
             print(text, end="", flush=True)
 
+    def _emit_stream_delta(self, state: dict, content: str = "", thinking: str = ""):
+        """Print thinking and content deltas cleanly separated on the console."""
+        if thinking:
+            if not state.get("in_thinking"):
+                print("\n[thinking] ", end="", flush=True)
+                state["in_thinking"] = True
+            self._print_stream_chunk(thinking)
+        if content:
+            if state.get("in_thinking"):
+                print("\n[output] ", end="", flush=True)
+                state["in_thinking"] = False
+            self._print_stream_chunk(content)
+
     def _finish_console_stream(self):
         print(flush=True)
 
-    def _parse_sse_content_chunk(self, payload: str) -> str:
-        """Extract the assistant text delta from one OpenAI-style SSE data line."""
+    def _parse_sse_chunk(self, payload: str) -> Tuple[str, str]:
+        """Extract (content_delta, thinking_delta) from one OpenAI-style SSE data line."""
         if not payload or payload == "[DONE]":
-            return ""
+            return "", ""
         try:
             chunk = json.loads(payload)
         except Exception:
-            return ""
+            return "", ""
         try:
-            return chunk.get("choices", [{}])[0].get("delta", {}).get("content") or ""
+            delta = (chunk.get("choices") or [{}])[0].get("delta") or {}
+            content = delta.get("content") or ""
+            thinking = (
+                delta.get("reasoning_content")
+                or delta.get("reasoning")
+                or delta.get("thinking")
+                or ""
+            )
+            return content, thinking
         except Exception:
-            return ""
+            return "", ""
+
+    def _parse_sse_content_chunk(self, payload: str) -> str:
+        """Extract the assistant text delta from one OpenAI-style SSE data line."""
+        return self._parse_sse_chunk(payload)[0]
 
     def _post_chat(self, url: str, data: dict, headers: dict, **kwargs) -> str:
         """POST a chat-completions style request and return the assistant content.
 
         When console streaming is enabled the request is sent with
-        "stream": true and tokens are printed to the console as they arrive;
-        the full text is still returned to the caller and logged as before.
+        "stream": true and tokens (including thinking/reasoning deltas) are
+        printed to the console as they arrive; only the assistant content is
+        returned to the caller and logged as before.
         Any non-200 response raises (same as the previous inline handling).
         """
         if not self._console_stream_enabled():
@@ -311,16 +337,24 @@ class LLMProvider(ABC):
             raise Exception(f"HTTP {response.status_code}: {response.text}")
         self.log_raw_response(getattr(response, "status_code", None), "(streamed)")
 
+        # SSE (text/event-stream) is always UTF-8 per spec, but requests defaults
+        # text/* responses without an explicit charset parameter to ISO-8859-1,
+        # which turns multi-byte UTF-8 (Urdu, CJK, em-dashes, curly quotes) into
+        # mojibake when iter_lines(decode_unicode=True) runs.
+        response.encoding = "utf-8"
+
         parts = []
+        stream_state = {"in_thinking": False}
         self._begin_console_stream()
         try:
             for line in response.iter_lines(decode_unicode=True):
                 if not line or not line.startswith("data:"):
                     continue
-                delta = self._parse_sse_content_chunk(line[5:].strip())
-                if delta:
-                    parts.append(delta)
-                    self._print_stream_chunk(delta)
+                content_delta, thinking_delta = self._parse_sse_chunk(line[5:].strip())
+                if thinking_delta or content_delta:
+                    self._emit_stream_delta(stream_state, content=content_delta, thinking=thinking_delta)
+                if content_delta:
+                    parts.append(content_delta)
         finally:
             self._finish_console_stream()
         return "".join(parts)
@@ -389,11 +423,10 @@ class GeminiProvider(LLMProvider):
         self.log_request(prompt, response_format)
         self.log_request_full(prompt, response_format)
 
+        start_time = time.time()
         try:
             import google.genai as genai
             from google.genai import types
-
-            start_time = time.time()
 
             # Initialize client
             http_options = {'api_version': 'v1alpha'}
@@ -429,7 +462,13 @@ class GeminiProvider(LLMProvider):
                         if level == "off":
                             gen_config_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
                         else:
-                            gen_config_kwargs["thinking_config"] = types.ThinkingConfig(thinking_level=level)
+                            tc_kwargs = {"thinking_level": level}
+                            if self._console_stream_enabled():
+                                tc_kwargs["include_thoughts"] = True
+                            try:
+                                gen_config_kwargs["thinking_config"] = types.ThinkingConfig(**tc_kwargs)
+                            except Exception:
+                                gen_config_kwargs["thinking_config"] = types.ThinkingConfig(thinking_level=level)
                     except Exception as cfg_err:
                         logger.debug(f"Gemini thinking_config for level '{level}' unavailable, continuing with defaults: {cfg_err}")
             gen_config = types.GenerateContentConfig(**gen_config_kwargs)
@@ -441,7 +480,7 @@ class GeminiProvider(LLMProvider):
                 headers={"x-goog-api-key": self.api_key or ""},
                 body={"contents": prompt, "generation_config": gen_config_kwargs})
             if self._console_stream_enabled():
-                # Stream chunks to the console via the SDK
+                # Stream chunks (including thought summaries) to the console via the SDK
                 self.log_raw_request(
                     f"{self.base_url or 'https://generativelanguage.googleapis.com'}"
                     f"/v1alpha/models/{self.model}:streamGenerateContent",
@@ -453,13 +492,30 @@ class GeminiProvider(LLMProvider):
                     config=gen_config
                 )
                 parts = []
+                stream_state = {"in_thinking": False}
                 self._begin_console_stream()
                 try:
                     for chunk in stream:
-                        text = getattr(chunk, "text", None)
-                        if text:
-                            parts.append(text)
-                            self._print_stream_chunk(text)
+                        candidates = getattr(chunk, "candidates", None) or []
+                        chunk_parts = (
+                            getattr(getattr(candidates[0], "content", None), "parts", None)
+                            if candidates else None
+                        )
+                        if chunk_parts:
+                            for p in chunk_parts:
+                                text = getattr(p, "text", None)
+                                if not text:
+                                    continue
+                                if getattr(p, "thought", False):
+                                    self._emit_stream_delta(stream_state, thinking=text)
+                                else:
+                                    parts.append(text)
+                                    self._emit_stream_delta(stream_state, content=text)
+                        else:
+                            text = getattr(chunk, "text", None)
+                            if text:
+                                parts.append(text)
+                                self._emit_stream_delta(stream_state, content=text)
                 finally:
                     self._finish_console_stream()
                 content = "".join(parts)
@@ -526,10 +582,9 @@ class OpenAIProvider(LLMProvider):
         self.log_request(prompt, response_format)
         self.log_request_full(prompt, response_format)
 
+        start_time = time.time()
         try:
             import openai
-
-            start_time = time.time()
 
             # Initialize client
             client = openai.OpenAI(api_key=self.api_key, base_url=self.base_url or None)
@@ -564,15 +619,28 @@ class OpenAIProvider(LLMProvider):
                 stream_kwargs["stream"] = True
                 stream = client.chat.completions.create(**stream_kwargs)
                 parts = []
+                stream_state = {"in_thinking": False}
                 self._begin_console_stream()
                 try:
                     for chunk in stream:
                         if not getattr(chunk, "choices", None):
                             continue
-                        delta = getattr(chunk.choices[0].delta, "content", None)
-                        if delta:
-                            parts.append(delta)
-                            self._print_stream_chunk(delta)
+                        delta_obj = chunk.choices[0].delta
+                        thinking_delta = (
+                            getattr(delta_obj, "reasoning_content", None)
+                            or getattr(delta_obj, "reasoning", None)
+                            or getattr(delta_obj, "thinking", None)
+                            or ""
+                        )
+                        content_delta = getattr(delta_obj, "content", None) or ""
+                        if thinking_delta or content_delta:
+                            self._emit_stream_delta(
+                                stream_state,
+                                content=content_delta,
+                                thinking=thinking_delta,
+                            )
+                        if content_delta:
+                            parts.append(content_delta)
                 finally:
                     self._finish_console_stream()
                 content = "".join(parts)
@@ -581,6 +649,156 @@ class OpenAIProvider(LLMProvider):
                 response = client.chat.completions.create(**request_kwargs)
                 self.log_raw_response(200, response)
                 content = response.choices[0].message.content
+
+            elapsed = time.time() - start_time
+            self.log_response(content, elapsed)
+            self.log_response_full(content, elapsed)
+
+            return content
+
+        except Exception as e:
+            elapsed = time.time() - start_time
+            self.log_error(e, elapsed)
+            raise
+
+
+class AnthropicProvider(LLMProvider):
+    """Anthropic Claude API provider (native /v1/messages endpoint).
+
+    Request shape differs from the OpenAI-compatible providers: x-api-key +
+    anthropic-version headers, max_tokens required, text-block list responses.
+    Thinking control is dispatched per model via compat.thinkingFormat
+    (models.json) — "anthropic" sends output_config.effort (adaptive
+    thinking); the class default matches for unregistered model ids.
+    """
+
+    default_thinking_format = "anthropic"
+
+    ANTHROPIC_VERSION = "2023-06-01"
+
+    def __init__(self, api_key: str, model: str, base_url: str = None):
+        self.api_key = api_key
+        self.model = model
+        self.env_key = "ANTHROPIC_API_KEY"
+        # Messages endpoint hangs off the host root (/v1/messages), so the
+        # default carries no /v1 suffix unlike the OpenAI-compatible providers
+        self.base_url = (base_url or "https://api.anthropic.com").rstrip("/")
+        self.timeout = _resolve_timeout(config, 'ANTHROPIC')
+        self.max_tokens = _resolve_max_tokens(config, 'ANTHROPIC')
+
+    @property
+    def name(self) -> str:
+        return "Anthropic"
+
+    @property
+    def requires_api_key(self) -> bool:
+        return True
+
+    @staticmethod
+    def _parse_sse_event(payload: str) -> tuple:
+        """Extract (content_delta, thinking_delta) from one Anthropic SSE
+        data line (content_block_delta with a text_delta or thinking_delta)."""
+        if not payload:
+            return "", ""
+        try:
+            chunk = json.loads(payload)
+        except Exception:
+            return "", ""
+        try:
+            if chunk.get("type") != "content_block_delta":
+                return "", ""
+            delta = chunk.get("delta") or {}
+            if delta.get("type") == "text_delta":
+                return (delta.get("text") or ""), ""
+            if delta.get("type") == "thinking_delta":
+                return "", (delta.get("thinking") or "")
+        except Exception:
+            pass
+        return "", ""
+
+    @staticmethod
+    def _extract_text(response_data: dict) -> str:
+        """Assistant text from a /v1/messages response: join the text blocks
+        (thinking blocks are separate content entries and are not returned)."""
+        blocks = response_data.get("content") or []
+        return "".join(
+            b.get("text") or "" for b in blocks
+            if isinstance(b, dict) and b.get("type") == "text")
+
+    def _request_body(self, prompt: str) -> dict:
+        """Messages API request body (max_tokens is required by Anthropic)."""
+        data = {
+            "model": self.model,
+            "max_tokens": self.max_tokens,
+            "messages": [{"role": "user", "content": prompt}],
+        }
+        fields = self._thinking_request_fields()
+        if fields:
+            data.update(fields)
+        return data
+
+    def ask(self, prompt: str, response_format: str = None) -> str:
+        """Send prompt to the Anthropic Messages API"""
+        self.validate_config()
+        self.log_request(prompt, response_format)
+        self.log_request_full(prompt, response_format)
+
+        start_time = time.time()
+        try:
+            url = f"{self.base_url}/v1/messages"
+            headers = {
+                "x-api-key": self.api_key,
+                "anthropic-version": self.ANTHROPIC_VERSION,
+                "Content-Type": "application/json",
+            }
+            data = self._request_body(prompt)
+
+            if self._console_stream_enabled():
+                # Stream tokens to the console via the SSE endpoint; the
+                # assembled text is returned and logged like the blocked path.
+                stream_data = dict(data)
+                stream_data["stream"] = True
+                self.log_raw_request(url, "POST", headers, stream_data)
+                response = http_session.post(
+                    url, json=stream_data, headers=headers,
+                    stream=True, timeout=self.timeout)
+                if response.status_code != 200:
+                    self.log_raw_response(
+                        getattr(response, "status_code", None),
+                        getattr(response, "text", ""))
+                    raise Exception(
+                        f"HTTP {response.status_code}: {response.text}")
+                self.log_raw_response(
+                    getattr(response, "status_code", None), "(streamed)")
+
+                response.encoding = "utf-8"
+                parts = []
+                stream_state = {"in_thinking": False}
+                self._begin_console_stream()
+                try:
+                    for line in response.iter_lines(decode_unicode=True):
+                        if not line or not line.startswith("data:"):
+                            continue
+                        content_delta, thinking_delta = self._parse_sse_event(
+                            line[5:].strip())
+                        if thinking_delta or content_delta:
+                            self._emit_stream_delta(
+                                stream_state,
+                                content=content_delta,
+                                thinking=thinking_delta)
+                        if content_delta:
+                            parts.append(content_delta)
+                finally:
+                    self._finish_console_stream()
+                content = "".join(parts)
+                self.log_raw_response(200, {"content": content})
+            else:
+                response = self._raw_post(url, data, headers,
+                                          timeout=self.timeout)
+                if response.status_code != 200:
+                    raise Exception(
+                        f"HTTP {response.status_code}: {response.text}")
+                content = self._extract_text(response.json())
 
             elapsed = time.time() - start_time
             self.log_response(content, elapsed)
@@ -643,8 +861,8 @@ class ZAIProvider(LLMProvider):
         if self.disable_ssl_verify:
             logger.warning("SSL verification is DISABLED for Z.AI API requests. This is less secure!")
 
+        start_time = time.time()
         try:
-            start_time = time.time()
 
             # Prepare request
             url = f"{self.base_url}/chat/completions"
@@ -667,8 +885,11 @@ class ZAIProvider(LLMProvider):
             if fields:
                 data.update(fields)
             elif self.reasoning_effort and not getattr(self, "thinking_level", None):
-                # Legacy ctor path (no configured thinking level)
-                data["thinking"] = {"type": "enabled", "effort": self.reasoning_effort}
+                # Legacy ctor path (no configured thinking level) — docs.z.ai
+                # shape: effort is a top-level reasoning_effort, not
+                # thinking.effort
+                data["thinking"] = {"type": "enabled"}
+                data["reasoning_effort"] = self.reasoning_effort
 
             # Make request (streams to the console when enabled)
             content = self._post_chat(
@@ -713,8 +934,8 @@ class DeepSeekProvider(LLMProvider):
         self.log_request(prompt, response_format)
         self.log_request_full(prompt, response_format)
 
+        start_time = time.time()
         try:
-            start_time = time.time()
 
             url = f"{self.base_url}/chat/completions"
             headers = {
@@ -773,8 +994,8 @@ class QwenProvider(LLMProvider):
         self.log_request(prompt, response_format)
         self.log_request_full(prompt, response_format)
 
+        start_time = time.time()
         try:
-            start_time = time.time()
 
             # Prepare request (OpenAI-compatible format)
             url = f"{self.base_url}/chat/completions"
@@ -833,8 +1054,8 @@ class KimiProvider(LLMProvider):
         self.log_request(prompt, response_format)
         self.log_request_full(prompt, response_format)
 
+        start_time = time.time()
         try:
-            start_time = time.time()
 
             # Prepare request
             url = f"{self.base_url}/chat/completions"
@@ -892,8 +1113,8 @@ class OllamaProvider(LLMProvider):
         self.log_request(prompt, response_format)
         self.log_request_full(prompt, response_format)
 
+        start_time = time.time()
         try:
-            start_time = time.time()
 
             # Prepare request (OpenAI-compatible format; same shape as
             # LM Studio / Strata — models.json drives the thinking format)
@@ -950,8 +1171,8 @@ class LMStudioProvider(LLMProvider):
         self.log_request(prompt, response_format)
         self.log_request_full(prompt, response_format)
 
+        start_time = time.time()
         try:
-            start_time = time.time()
 
             # Prepare request (OpenAI-compatible format)
             url = f"{self.base_url}/v1/chat/completions"
@@ -1047,7 +1268,7 @@ def get_provider(provider_name: Optional[str] = None, config_module=None) -> LLM
     Factory function to get LLM provider instance.
 
     Args:
-        provider_name: Name of provider (gemini, openai, zhipu, deepseek, qwen, kimi, ollama, lmstudio, strata)
+        provider_name: Name of provider (gemini, openai, anthropic, zhipu, deepseek, qwen, kimi, ollama, lmstudio, strata)
         config_module: Config module (defaults to global config)
 
     Returns:
@@ -1083,6 +1304,12 @@ def get_provider(provider_name: Optional[str] = None, config_module=None) -> LLM
         # set_thinking_level passes custom values (e.g. "none") through verbatim
         provider.set_thinking_level(getattr(config, 'OPENAI_REASONING_EFFORT', None))
 
+    elif provider_name == "anthropic":
+        base_url, api_key, model = _resolve_provider_config(
+            "anthropic", config, "ANTHROPIC_MODEL", 'claude-sonnet-5-5')
+        provider = AnthropicProvider(api_key=api_key, model=model, base_url=base_url)
+        provider.set_thinking_level(getattr(config, 'ANTHROPIC_THINKING_LEVEL', None))
+
     elif provider_name == "zhipu":
         base_url, api_key, model = _resolve_provider_config(
             "zhipu", config, "ZHIPU_MODEL", 'glm-5.3')
@@ -1097,7 +1324,7 @@ def get_provider(provider_name: Optional[str] = None, config_module=None) -> LLM
 
     elif provider_name == "deepseek":
         base_url, api_key, model = _resolve_provider_config(
-            "deepseek", config, "DEEPSEEK_MODEL", 'deepseek-chat')
+            "deepseek", config, "DEEPSEEK_MODEL", 'deepseek-flash')
         provider = DeepSeekProvider(api_key=api_key, model=model, base_url=base_url)
         provider.set_thinking_level(getattr(config, 'DEEPSEEK_THINKING_LEVEL', None))
 
@@ -1127,7 +1354,7 @@ def get_provider(provider_name: Optional[str] = None, config_module=None) -> LLM
 
     elif provider_name == "strata":
         base_url, api_key, model = _resolve_provider_config(
-            "strata", config, "STRATA_MODEL", 'strata')
+            "strata", config, "STRATA_MODEL", 'qwen3.8-flash-next')
         provider = StrataProvider(api_key="", model=model, base_url=base_url)
         provider.set_thinking_level(getattr(config, 'STRATA_THINKING_LEVEL', None))
 

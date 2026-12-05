@@ -121,11 +121,16 @@ def background_grid_prompt(background_prompt: str, aspect_ratio: str = "16:9") -
 
 
 def apply_background_style(prompt: str, background_style: str) -> str:
-    """Append a dropdown-selected style (styles.json) to the end of a
-    background prompt. Empty/None selections leave the prompt untouched."""
+    """Prepend a dropdown-selected style (styles.json) to the start of an
+    image prompt. Empty/None selections leave the prompt untouched."""
     if not background_style or not background_style.strip():
         return prompt
-    return f"{(prompt or '').rstrip()} {background_style.strip()}"
+    style = background_style.strip()
+    body = (prompt or '').lstrip()
+    if not body:
+        return style
+    sep = ' ' if style.endswith((',', '.', ';', ':')) else ', '
+    return f"{style}{sep}{body}"
 
 
 def prop_sheet_prompt(prop: dict, style: str = "") -> str:
@@ -166,13 +171,16 @@ Important: The object must remain visually identical across all views. Do not re
 
 
 def _next_version(directory: str, prefix: str) -> int:
-    pattern = os.path.join(directory, f"{prefix}_*.png")
-    version_re = re.compile(rf"{prefix}_(\d+)\.png$")
+    version_re = re.compile(
+        rf"{re.escape(prefix)}_(\d+)\.(?:png|jpe?g|webp|gif|bmp)$",
+        re.IGNORECASE,
+    )
     max_version = 0
-    for filepath in glob.glob(pattern) if os.path.exists(directory) else []:
-        match = version_re.match(os.path.basename(filepath))
-        if match:
-            max_version = max(max_version, int(match.group(1)))
+    if os.path.isdir(directory):
+        for filename in os.listdir(directory):
+            match = version_re.match(filename)
+            if match:
+                max_version = max(max_version, int(match.group(1)))
     return max_version + 1
 
 

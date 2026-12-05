@@ -612,7 +612,7 @@ class GenerationService:
             # Determine if we should apply the default photorealistic style
             # If the user has already specified a style (e.g., "Studio Ghibli style"), we skip the default.
             default_style = ""
-            if "style" not in base_desc.lower() and "aesthetic" not in base_desc.lower():
+            if not item.background_style and "style" not in base_desc.lower() and "aesthetic" not in base_desc.lower():
                 default_style = "The style must be photorealistic, life-like live action shot on a DSLR camera with 35mm film and muted color tones, "
 
             # Apply the professional character reference sheet template
@@ -627,8 +627,8 @@ class GenerationService:
                 f'do not add any text.'
             )
 
-            # Named style (styles.json) selected in the UI — appended like the
-            # background style flow
+            # Named style (styles.json) selected in the UI — prepended at the
+            # start of the image prompt
             if item.background_style:
                 from core.sheet_generator import apply_background_style
                 prompt = apply_background_style(prompt, item.background_style)
@@ -965,8 +965,8 @@ class GenerationService:
                 or prop.get('description') or prop.get('name', 'object')
             prompt = prop_sheet_prompt({'name': object_name})
 
-            # Named style (styles.json) selected in the UI — appended like the
-            # background style flow
+            # Named style (styles.json) selected in the UI — prepended at the
+            # start of the image prompt
             if item.background_style:
                 from core.sheet_generator import apply_background_style
                 prompt = apply_background_style(prompt, item.background_style)
@@ -3742,15 +3742,15 @@ class GenerationService:
             # Generate background using standard Flux workflow
             # Use override if provided, otherwise fallback to story set_prompt
             set_prompt = prompt if prompt else set_prompt # defined or story fallback
-            if background_style:
-                from core.sheet_generator import apply_background_style
-                set_prompt = apply_background_style(set_prompt, background_style)
             # Final image is a 2x2 multi-angle background sheet; reference
             # sheets are always 16:9 by spec, so label each panel 16:9
             # regardless of the project's aspect ratio.
             from core.sheet_generator import background_grid_prompt
             project_meta = self.project_manager.load_project(project_id) or {}
             set_prompt = background_grid_prompt(set_prompt, "16:9")
+            if background_style:
+                from core.sheet_generator import apply_background_style
+                set_prompt = apply_background_style(set_prompt, background_style)
             actual_workflow = workflow if workflow else "flux"
 
             logger.info(f"Generating background for scene {scene_id} using prompt: {set_prompt[:60]}... (workflow: {actual_workflow}, mode: {image_mode})")
@@ -4234,30 +4234,26 @@ class GenerationService:
     def _get_next_image_version(self, images_dir: str, shot_index: int, variant: str = None, generation_type: GenerationType = None) -> int:
         """Find the next available version number for a shot image.
 
-        Scans for existing files like shot_001_001.png, shot_001_002.png, etc.
-        For FLFI2V variants, scans for shot_001_then_001.png or shot_001_now_001.png
+        Scans for existing files like shot_001_001.png, shot_001_002.jpg, etc.
+        (any image extension — uploads keep their original format).
+        For FLFI2V/character variants, scans for shot_001_{variant}_001.{ext}.
         Returns the next version number (starting from 1).
         """
+        ext_pattern = r"\.(?:png|jpe?g|webp|gif|bmp)$"
         if generation_type == GenerationType.BACKGROUND:
-            pattern = os.path.join(images_dir, f"background_{shot_index:03d}_*.png")
-            version_re = re.compile(rf"background_{shot_index:03d}_(\d+)\.png$")
+            version_re = re.compile(rf"background_{shot_index:03d}_(\d+){ext_pattern}", re.IGNORECASE)
         elif variant:
-            pattern = os.path.join(images_dir, f"shot_{shot_index:03d}_{variant}_*.png")
-            version_re = re.compile(rf"shot_{shot_index:03d}_{variant}_(\d+)\.png$")
+            version_re = re.compile(rf"shot_{shot_index:03d}_{re.escape(variant)}_(\d+){ext_pattern}", re.IGNORECASE)
         else:
-            pattern = os.path.join(images_dir, f"shot_{shot_index:03d}_*.png")
-            version_re = re.compile(rf"shot_{shot_index:03d}_(\d+)\.png$")
-
-        existing_files = glob.glob(pattern) if os.path.exists(images_dir) else []
+            version_re = re.compile(rf"shot_{shot_index:03d}_(\d+){ext_pattern}", re.IGNORECASE)
 
         max_version = 0
-
-        for filepath in existing_files:
-            filename = os.path.basename(filepath)
-            match = version_re.match(filename)
-            if match:
-                version = int(match.group(1))
-                max_version = max(max_version, version)
+        if os.path.isdir(images_dir):
+            for filename in os.listdir(images_dir):
+                match = version_re.match(filename)
+                if match:
+                    version = int(match.group(1))
+                    max_version = max(max_version, version)
 
         return max_version + 1
 

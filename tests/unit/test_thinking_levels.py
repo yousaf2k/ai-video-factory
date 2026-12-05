@@ -80,19 +80,38 @@ def test_zai_payload_levels(monkeypatch):
     p = ZAIProvider(api_key="k", model="glm-5.3")
     p.set_thinking_level("low")
     p.ask("hi")
-    assert cap["json"]["thinking"] == {"type": "enabled", "effort": "low"}
+    assert cap["json"]["thinking"] == {"type": "enabled"}
+    assert cap["json"]["reasoning_effort"] == "low"
 
     p.set_thinking_level("off")
     p.ask("hi")
-    assert cap["json"]["thinking"] == {"type": "disabled"}
+    # no wire off on GLM-5.3+ ("disabled" errors) -> nothing is sent
+    assert "thinking" not in cap["json"]
+    assert "reasoning_effort" not in cap["json"]
 
     p.set_thinking_level("turbo")  # custom passes through
     p.ask("hi")
-    assert cap["json"]["thinking"] == {"type": "enabled", "effort": "turbo"}
+    assert cap["json"]["thinking"] == {"type": "enabled"}
+    assert cap["json"]["reasoning_effort"] == "turbo"
 
     p.set_thinking_level(None)
     p.ask("hi")
     assert "thinking" not in cap["json"]
+
+
+def test_zai_mapped_disabled_off_for_glm_5_2(monkeypatch):
+    # glm-5.2's map translates off -> disabled: selecting Off sends the
+    # thinking block alone
+    from core import model_registry
+    model_registry.load_models_config(force=True)
+    cap = _capture(monkeypatch)
+    p = ZAIProvider(api_key="k", model="glm-5.2")
+    p.provider_key = "zhipu"
+    p.set_thinking_level("off")
+    p.ask("hi")
+    assert cap["json"]["thinking"] == {"type": "disabled"}
+    assert "reasoning_effort" not in cap["json"]
+    model_registry.load_models_config(force=True)
 
 
 def test_zai_disable_thinking_precedence(monkeypatch):
@@ -101,7 +120,9 @@ def test_zai_disable_thinking_precedence(monkeypatch):
     p.set_thinking_level("max")
     p.disable_thinking()  # story generation must win over the configured level
     p.ask("hi")
-    assert cap["json"]["thinking"] == {"type": "disabled"}
+    # hard off omits the block entirely (GLM-5.3+ rejects "disabled")
+    assert "thinking" not in cap["json"]
+    assert "reasoning_effort" not in cap["json"]
 
 
 def test_openai_custom_and_disabled(monkeypatch):
@@ -251,12 +272,12 @@ def test_get_provider_wires_thinking_levels():
 def test_config_thinking_registry():
     import config
     assert set(config.THINKING_CONFIG_FIELDS) == {
-        "gemini", "openai", "zhipu", "deepseek", "qwen", "kimi",
+        "gemini", "openai", "anthropic", "zhipu", "deepseek", "qwen", "kimi",
         "ollama", "lmstudio", "strata"}
     assert config.THINKING_LEVELS == ["off", "minimal", "low", "medium", "high", "xhigh"]
     # standard levels offered uniformly for every provider
-    for prov in ("gemini", "openai", "zhipu", "deepseek", "qwen", "kimi",
-                 "ollama", "lmstudio", "strata"):
+    for prov in ("gemini", "openai", "anthropic", "zhipu", "deepseek", "qwen",
+                 "kimi", "ollama", "lmstudio", "strata"):
         assert config.THINKING_OPTIONS[prov] == config.THINKING_LEVELS, prov
     assert config.THINKING_CONFIG_FIELDS["deepseek"] == "deepseek_thinking_level"
     assert config.THINKING_CONFIG_FIELDS["kimi"] == "kimi_thinking_level"
