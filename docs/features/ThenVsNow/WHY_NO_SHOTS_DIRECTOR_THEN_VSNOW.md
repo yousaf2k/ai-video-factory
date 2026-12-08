@@ -226,26 +226,24 @@ def build_story_then_vs_now(movie_name, target_length=None):
 
 ### Standard Documentary Project
 
-```bash
-python main.py --idea "The Roman Empire" --story-director default
+Create a project with the `default` story director and generate the story:
 
-[STORY] Pass 1: Generating Master Script...          ← LLM Call #1
-[STORY] Pass 2: Generating Scenes from Master Script...  ← LLM Call #2
-[STORY] Story saved to story.json
-[SHOTS] Planning shots for each scene...                 ← LLM Call #3
-[SHOTS] Shots saved to shots.json
-Done! Total time: 45 seconds
-```
+1. Pass 1: Generating Master Script... ← LLM Call #1
+2. Pass 2: Generating Scenes from Master Script... ← LLM Call #2
+3. Story saved to story.json
+4. Planning shots for each scene... ← LLM Call #3
+5. Shots saved to shots.json
+
+Total time: ~45 seconds
 
 ### ThenVsNow Project
 
-```bash
-python main.py --idea "The Godfather" --story-director then_vs_now
+Create a project with the `then_vs_now` story director and generate the story:
 
-[STORY] Generating ThenVsNow story for movie: The Godfather  ← LLM Call #1 (ONLY)
-[STORY] Generated 10 shots for 10 characters (1 shot per character with both meeting and departure prompts)
-Done! Total time: 15 seconds
-```
+1. Generating ThenVsNow story for the movie ← LLM Call #1 (ONLY)
+2. Generated 10 shots for 10 characters (1 shot per character with both meeting and departure prompts)
+
+Total time: ~15 seconds
 
 ---
 
@@ -382,7 +380,6 @@ The ThenVsNow workflow **intentionally skips** the shots director and sub-LLM ca
 ---
 
 **See Also:**
-- [Then Vs Now Implementation Plan](THEN_VS_NOW_FLFI2V_IMPLEMENTATION.md)
 - [Then Vs Now Quick Start](THEN_VS_NOW_QUICKSTART.md)
 - [Standard Workflow Guide](../../guides/WORKFLOW_GUIDE.md)
 

@@ -209,7 +209,7 @@ The camera LoRA system is integrated into:
 
 1. **Shot Planning** (`core/shot_planner.py`): Assigns cameras to shots
 2. **Prompt Compiler** (`core/prompt_compiler.py`): Loads LoRAs and adds triggers
-3. **Main Pipeline** (`core/main.py`): Enhances motion prompts
+3. **Generation Pipeline** (web UI backend): Enhances motion prompts
 
 ## Best Practices
 

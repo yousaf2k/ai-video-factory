@@ -18,7 +18,7 @@ Use this checklist to verify your setup is complete and ready to run.
 
 ### 1. Install Dependencies
 ```bash
-cd C:\AI\ai_video_factory
+cd C:\AI\ai-video-factory
 pip install -r requirements.txt
 ```
 
@@ -27,48 +27,28 @@ Verify:
 - [ ] `requests` package installed
 - [ ] `Pillow` package installed
 
-### 2. Get Gemini API Key
-- [ ] Go to https://ai.google.dev/
-- [ ] Sign in with Google account
-- [ ] Click "Get API Key"
+### 2. Get an LLM API Key
+- [ ] Go to https://ai.google.dev/ (Gemini) or your provider of choice — local providers (Ollama, LM Studio) need no key
 - [ ] Copy the API key
 
 ### 3. Configure System
 
-Edit `config.py`:
+Edit `.env` in the project root (or use the Web UI's **Configuration** page):
 
-- [ ] Set `GEMINI_API_KEY` to your actual API key (line 8)
-- [ ] Verify `GEMINI_TEXT_MODEL = "gemini-2.0-flash"` (line 11)
-- [ ] Verify `GEMINI_IMAGE_MODEL = "gemini-3-pro-image-preview"` (line 14)
-- [ ] Verify `COMFY_URL = "http://127.0.0.1:8188"` (line 19)
+- [ ] Set `GEMINI_API_KEY` to your actual API key (or `LLM_PROVIDER` + key for another provider)
+- [ ] Optionally set `LLM_PROVIDER` if not using Gemini — see the [LLM Providers guide](../guides/LLM_PROVIDERS.md)
+- [ ] Verify `COMFY_URL` points at your ComfyUI server (default `http://127.0.0.1:8188`)
 
-### 4. Configure ComfyUI Workflow
+### 4. Verify ComfyUI Workflows
 
-#### Find LoadImage Node ID
-- [ ] Open ComfyUI in your browser
-- [ ] Load your Wan 2.2 workflow (`workflow/wan22_workflow.json`)
-- [ ] Locate the **LoadImage** node (this will receive pre-generated images)
-- [ ] Right-click the LoadImage node
-- [ ] Select "Node ID for Save"
-- [ ] Copy the node ID (e.g., "10")
-- [ ] Update `LOAD_IMAGE_NODE_ID` in `config.py` (line 23)
+The repo ships its workflows — node IDs are auto-detected, so there is nothing to
+configure in `config.py`:
 
-#### Find Motion Prompt Node ID
-- [ ] In ComfyUI, locate the node that receives motion_prompt
-- [ ] Right-click it → "Node ID for Save"
-- [ ] Verify it matches `MOTION_PROMPT_NODE_ID` in `config.py` (line 26)
-- [ ] Update if different (default is "7")
-
-#### Verify Workflow Path
-- [ ] Check `WORKFLOW_PATH` in `config.py` (line 29)
-- [ ] Ensure the file exists at that location
-- [ ] Default: `"workflow/wan22_workflow.json"`
-
-### 5. Prepare Input
-
-- [ ] Create `input/video_idea.txt` if it doesn't exist
-- [ ] Add your video idea (e.g., "A futuristic city at sunset")
-- [ ] Save the file
+- [ ] `workflow/video/wan22_workflow.json` exists (default video workflow)
+- [ ] `workflow/image/krea2_reference.json` exists (default image workflow)
+- [ ] ComfyUI is running and reachable at `COMFY_URL`
+- [ ] (Custom workflows only) nodes are title-tagged (`[prompt]`, `[image_in]`,
+      `[video_out]`, `[positive]`, `[ksampler]`, …) or detectable by class type
 
 ---
 
@@ -76,27 +56,19 @@ Edit `config.py`:
 
 ### Run Automated Tests
 ```bash
-python test_setup.py
+python run_tests.py
 ```
 
 Expected results:
-- [ ] ✓ PASS: Imports
-- [ ] ✓ PASS: Configuration
-- [ ] ✓ PASS: Workflow File
-- [ ] ✓ PASS: Input File
-- [ ] ✓ PASS: Gemini Text
-- [ ] ✓ PASS: Gemini JSON
-
-Optional tests:
-- [ ] ✓ PASS: Gemini Image (if you chose to run it)
+- [ ] ✓ All offline unit tests pass
 
 ### Manual Verification
 
-#### Test Gemini Text Generation
+#### Test LLM Text Generation
 ```bash
-python -c "from core.gemini_engine import ask; print(ask('Say hello'))"
+python -c "from core.llm_engine import get_provider; print(get_provider().ask('Say hello')[:80])"
 ```
-- [ ] Should print "hello" or similar
+- [ ] Should print a short greeting from your configured provider
 
 #### Test Image Generation (Optional - costs money)
 ```bash
@@ -108,37 +80,20 @@ python -c "from core.image_generator import generate_image; generate_image('A re
 
 ## ✅ First Run Verification
 
-### Run Full Pipeline
+### Run the Web UI
 ```bash
-python core/main.py
+python web_ui/start.py
 ```
 
-Expected console output:
-```
-STEP 1: Idea
-STEP 2: Story
-STEP 3: Scene Graph
-STEP 4: Shot Planning
-STEP 4.5: Image Generation
-
-Generating X images...
-[1/X] Generating image for: ...
-✓ Generated: output/generated_images/project_XXX/shot_001.png
-[2/X] Generating image for: ...
-✓ Generated: output/generated_images/project_XXX/shot_002.png
-...
-
-Image generation complete. Images saved to: output/generated_images/project_XXX
-
-STEP 5: Rendering X shots
-ALL RENDERS COMPLETE
-```
+Then in the browser (http://localhost:3000):
+1. Click **New Project** and enter your idea (e.g., "A futuristic city at sunset")
+2. Pick a story director and shots director, then generate the story
+3. Continue through scenes → shots → images → videos, watching progress live
 
 Verify:
 - [ ] Story generated successfully
 - [ ] Shots planned successfully
-- [ ] Images generated in `output/generated_images/project_XXX/`
-- [ ] Image files exist (shot_001.png, shot_002.png, etc.)
+- [ ] Images generated for each shot (visible on the project page)
 - [ ] Workflows submitted to ComfyUI
 - [ ] ComfyUI queue shows jobs
 - [ ] Videos rendered successfully
@@ -148,8 +103,7 @@ Verify:
 ## ✅ Output Verification
 
 ### Check Generated Images
-- [ ] Navigate to `output/generated_images/project_XXX/`
-- [ ] Verify all shot images are present
+- [ ] Open the project in the web UI and check each shot's image
 - [ ] Open images to check quality
 - [ ] Verify images match the prompts
 
@@ -171,13 +125,14 @@ Verify:
 - [ ] Try: `pip install -r requirements.txt --force-reinstall`
 
 **API Key Error:**
-- [ ] Verify `GEMINI_API_KEY` is set in `config.py`
+- [ ] Verify the key is set in `.env` (or on the Configuration page)
 - [ ] Check for extra spaces or quotes
-- [ ] Verify key is valid at https://ai.google.dev/
+- [ ] Verify key is valid with your provider
 
-**Node ID Error:**
-- [ ] Re-check node IDs in ComfyUI
-- [ ] Ensure IDs are strings (e.g., "10" not 10)
+**Workflow / Node Detection Error:**
+- [ ] Ensure the workflow JSON is valid (no trailing commas; string node IDs)
+- [ ] Title-tag the key nodes (`[prompt]`, `[image_in]`, `[video_out]`, `[positive]`, `[ksampler]`, `[save]`, …)
+- [ ] Restart the web UI so workflows are re-discovered
 - [ ] Verify workflow is loaded in ComfyUI
 
 **Image Generation Failed:**
@@ -200,9 +155,7 @@ Verify:
 - [ ] Adjust `IMAGE_RESOLUTION` if generation is slow
   - "512" = faster, lower quality
   - "1024" = balanced
-  - "2048" = slower, higher quality
-
-- [ ] Adjust `IMAGE_ASPECT_RATIO` based on your needs
+  - "2048" = slower, higher quality- [ ] Adjust `IMAGE_ASPECT_RATIO` based on your needs
   - "16:9" = widescreen
   - "9:16" = vertical/mobile
   - "1:1" = square
@@ -222,7 +175,7 @@ Before using for production:
 - [ ] First run successful
 - [ ] Image quality verified
 - [ ] Video quality verified
-- [ ] Node IDs confirmed correct
+- [ ] Workflows detected correctly (shots render with your images)
 - [ ] Cost estimates acceptable
 - [ ] Backup workflow saved
 - [ ] Documentation read and understood
@@ -232,9 +185,9 @@ Before using for production:
 ## 🎯 Quick Reference
 
 ### Key Files to Edit
-- `config.py` - All configuration
-- `input/video_idea.txt` - Your video idea
-- `workflow/wan22_workflow.json` - ComfyUI template
+- `.env` - API keys and runtime settings (or the Configuration page)
+- `config.py` - generation defaults
+- `workflow/video/wan22_workflow.json` - default ComfyUI video workflow
 
 ### Key Commands
 ```bash
@@ -242,26 +195,24 @@ Before using for production:
 pip install -r requirements.txt
 
 # Test setup
-python test_setup.py
+python run_tests.py
 
-# Run pipeline
-python core/main.py
+# Start the web UI
+python web_ui/start.py
 ```
 
 ### Important Paths
-- Config: `C:\AI\ai_video_factory\config.py`
-- Output: `C:\AI\ai_video_factory\output\generated_images\`
-- Input: `C:\AI\ai_video_factory\input\video_idea.txt`
-- Docs: `C:\AI\ai_video_factory\README_GEMINI_SETUP.md`
+- Config: `.env` and `config.py` in the project root
+- Projects: `output/projects/`
+- Docs: `docs/getting-started/CONFIGURATION.md`
 
 ---
 
 ## 📞 Need Help?
 
-1. **Setup Issues** → See `README_GEMINI_SETUP.md`
+1. **Setup Issues** → See `CONFIGURATION.md`
 2. **Quick Start** → See `QUICK_START.md`
-3. **Understanding Flow** → See `WORKFLOW_DIAGRAM.md`
-4. **What Changed** → See `IMPLEMENTATION_SUMMARY.md`
+3. **Understanding Flow** → See `../guides/WORKFLOW_GUIDE.md`
 
 ---
 

@@ -35,9 +35,8 @@ A live test was run to verify the full pipeline end-to-end.
 ✅ Live Generation:  Prompt submitted successfully and image generated and downloaded!
 ```
 
-**Generated Image from the Live Test:**
-
-![A beautiful sunset over mountains with golden light, photorealistic, cinematic](../../output/test/geminiweb_test.png)
+**Generated Image from the Live Test:** saved to the ComfyUI-style output folder and
+picked up by the pipeline like any other generated image.
 
 ## Setup Required
 

@@ -9,14 +9,14 @@ The Prehistoric Dinosaur directors create IMAX-scale, Netflix-quality prehistori
 
 ### Story Director: `prehistoric_dinosaur`
 
-- **Location**: `directors/story/prehistoric_dinosaur.md`
+- **Location**: `directors/story/documentary/prehistoric_dinosaur.md`
 - **Purpose**: Generates epic prehistoric dinosaur documentary narratives
 - **Style**: IMAX scale, Netflix documentary, educational yet spectacular
 - **Coverage**: Triassic, Jurassic, and Cretaceous periods
 
-### Image Director: `prehistoric_dinosaur`
+### Shots Director: `prehistoric_dinosaur`
 
-- **Location**: `directors/image/prehistoric_dinosaur.md`
+- **Location**: `directors/shots/prehistoric_dinosaur.md`
 - **Purpose**: Creates breathtaking photorealistic dinosaur image prompts
 - **Camera**: Sony Venice 2 (8K full-frame cinema camera)
 - **Lenses**: Arri Signature Prime lenses (12mm-100mm)
@@ -56,12 +56,12 @@ STORY_DIRECTOR = "prehistoric_dinosaur"
 SHOTS_DIRECTOR = "prehistoric_dinosaur"
 ```
 
-### Option 2: Use On-Demand
+### Option 2: Select Per Project
 
-When prompted for director selection, specify:
+In the new-project dialog, pick:
 
 - Story director: `prehistoric_dinosaur`
-- Image director: `prehistoric_dinosaur`
+- Shots director: `prehistoric_dinosaur`
 
 ## Supported Prehistoric Periods
 
@@ -204,26 +204,13 @@ Every image prompt includes:
 
 ## Sample Workflow
 
-```bash
-# 1. Set directors in config.py
-STORY_DIRECTOR="prehistoric_dinosaur"
-SHOTS_DIRECTOR="prehistoric_dinosaur"
-
-# 2. Generate story
-python generate_story.py "T-Rex family hunting and raising young in Late Cretaceous forest"
-
-# 3. Generate shots with epic IMAX scale
-python shot_planner.py
-
-# 4. Generate photorealistic images
-python generate_images.py
-
-# 5. Render documentary-quality videos
-python render_videos.py
-
-# 6. Add narration
-python generate_narration.py
-```
+1. Create a project with the **prehistoric_dinosaur** story director and the idea
+   *"T-Rex family hunting and raising young in Late Cretaceous forest"* (or set
+   `STORY_DIRECTOR` / `SHOTS_DIRECTOR` in `config.py` to make it the default)
+2. Click **Generate Story** — the prehistoric_dinosaur shots director plans epic IMAX-scale shots
+3. Generate photorealistic images (per shot or batch)
+4. Render documentary-quality videos (per shot or via the queue)
+5. Generate narration
 
 ## Video Structure
 
@@ -390,18 +377,16 @@ Production values matching Netflix dinosaur documentaries:
 4. Add actual paleontological facts to enhance educational value
 5. Consider creating multi-episode series for consistent audience
 
-## Example Full Workflow
+## Example Episode Ideas
 
-```bash
-# Episode 1: The King - T-Rex Documentary
-python generate_story.py "Life and times of Tyrannosaurus Rex - apex predator of Late Cretaceous, from hatchling to adult"
+Create a project with the **prehistoric_dinosaur** story director and one of these ideas:
 
-# Episode 2: The Giants - Sauropod Documentary
-python generate_story.py "Brachiosaurus and Diplodocus - the largest animals to ever walk the Earth, Jurassic giants"
-
-# Episode 3: The Hunt - Predator-Prey Dynamics
-python generate_story.py "The eternal struggle - Velociraptor pack hunting strategies in Cretaceous period"
-```
+- **Episode 1: The King - T-Rex Documentary**
+  *"Life and times of Tyrannosaurus Rex - apex predator of Late Cretaceous, from hatchling to adult"*
+- **Episode 2: The Giants - Sauropod Documentary**
+  *"Brachiosaurus and Diplodocus - the largest animals to ever walk the Earth, Jurassic giants"*
+- **Episode 3: The Hunt - Predator-Prey Dynamics**
+  *"The eternal struggle - Velociraptor pack hunting strategies in Cretaceous period"*
 
 ## Resources
 

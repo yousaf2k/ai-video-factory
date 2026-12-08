@@ -41,57 +41,31 @@ single shot:
 
 - **Web UI**: set when creating a project ("Max Shot Duration", 1-15s, default
   5), or override it per replan in the project editor's "Re-plan Shots" dialog.
-- **CLI**: `--max-shot-duration 5`
 - Use `5` (or lower) for fixed-length Wan 2.2 renders; MiniMax H3 supports up
   to 15 seconds per clip via its `[duration]` node.
 
-```bash
-python core/main.py --idea "..." --max-shot-duration 5
-```
-
 ## Usage
 
-### Run Pipeline with Custom Length
+### Create a Project with Custom Length
 
-```bash
-python core/main.py
-```
-
-You'll be prompted:
-
-```
-==================================================================
-VIDEO CONFIGURATION
-==================================================================
-
-Enter total video length in seconds (or press Enter for default based on story):
-```
+In the web UI new-project dialog:
 
 **Options:**
 
-1. **Specify total length**:
+1. **Specify total length**: enter 60 (seconds) with a 5-second shot length
    ```
-   Enter total video length: 60
-   Enter length per shot in seconds (default: 5.0s): 5
-
-   [INFO] Target: 60.0s video, 5.0s per shot = 12 shots
+   Target: 60.0s video, 5.0s per shot = 12 shots
    ```
 
-2. **Use story-based length**:
+2. **Use story-based length**: leave the total length empty and set the shot length to 3
    ```
-   Enter total video length: [press Enter]
-   Enter length per shot in seconds: 3
-
-   [INFO] Shot length: 3.0s (number of shots based on story)
+   Shot length: 3.0s (number of shots based on story)
    → System generates as many shots as needed for the story
    ```
 
-3. **Use all defaults**:
+3. **Use all defaults**: leave both fields at their defaults
    ```
-   Enter total video length: [press Enter]
-   Enter length per shot in seconds: [press Enter]
-
-   [INFO] Shot length: 5.0s (number of shots based on story)
+   Shot length: 5.0s (number of shots based on story)
    ```
 
 ## Examples
@@ -99,8 +73,8 @@ Enter total video length in seconds (or press Enter for default based on story):
 ### Example 1: 30-Second Video
 
 ```
-Enter total video length: 30
-Enter length per shot: 5
+Total length: 30 seconds
+Shot length: 5 seconds
 
 Result:
 - Total: 30 seconds
@@ -112,8 +86,8 @@ Result:
 ### Example 2: 2-Minute Video with 10-Second Shots
 
 ```
-Enter total video length: 120
-Enter length per shot: 10
+Total length: 120 seconds
+Shot length: 10 seconds
 
 Result:
 - Total: 120 seconds (2 minutes)
@@ -125,8 +99,8 @@ Result:
 ### Example 3: Story-Based (Unknown Length)
 
 ```
-Enter total video length: [press Enter]
-Enter length per shot: 4
+Total length: (leave empty)
+Shot length: 4 seconds
 
 Result:
 - Shot length: 4 seconds each
@@ -145,27 +119,19 @@ Edit `config.py` to change defaults:
 DEFAULT_SHOT_LENGTH = 5.0
 
 # Video framerate (fps)
-VIDEO_FPS = 24
+VIDEO_FPS = 16
 
 # Target total video length (in seconds)
 # Set to None to generate based on story length
 TARGET_VIDEO_LENGTH = None  # or 60.0 for 60 seconds
 ```
 
-### Wan 2.2 Video Node ID
+### Video Length Node
 
-Ensure `WAN_VIDEO_NODE_ID` is correctly set in `config.py`:
-
-```python
-# WanImageToVideo node ID (for setting video length)
-WAN_VIDEO_NODE_ID = "98"  # Update to match your workflow
-```
-
-To find this ID:
-1. Open your workflow in ComfyUI
-2. Find the **WanImageToVideo** node
-3. Right-click → "Node ID for Save"
-4. Update `config.py` with this value
+The node that receives the per-shot length is **auto-detected** from the workflow
+(title tags / class-type heuristics) — there is no node-ID setting to maintain in
+`config.py`. If detection fails on a custom workflow, title-tag the video output
+chain (e.g. `[video_out]` on the save node) and restart the web UI.
 
 ## How Video Length is Set
 
@@ -249,8 +215,7 @@ Examples:
 
 ### "Video length not working"
 
-- Check `WAN_VIDEO_NODE_ID` in `config.py`
-- Verify the node ID matches your workflow
+- Verify the workflow's video-length node was detected (title-tag it if needed and restart)
 - Check ComfyUI console for errors
 
 ### "Too many/few shots generated"

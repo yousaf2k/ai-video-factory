@@ -206,6 +206,9 @@ export interface Shot {
   props?: string[] | null;
   scene_name?: string;
   order_in_scene?: number;
+  // User settings (project shots_settings.json — never LLM-generated, merged
+  // onto the shot by the backend). Only present when stored, i.e. non-default.
+  shotbookmark?: boolean;
   // FLFI2V mode fields
   is_flfi2v?: boolean;
   character_id?: string;
@@ -552,6 +555,11 @@ export interface UpdateShotRequest {
   music_prompt?: string;
 }
 
+// User-defined shot settings (shots_settings.json) — only supplied fields change
+export interface UpdateShotSettingsRequest {
+  shotbookmark?: boolean;
+}
+
 export interface ProgressEvent {
   type: 'progress' | 'shot_completed' | 'generation_complete' | 'error';
   step?: string;
@@ -675,7 +683,71 @@ export interface QueueItem {
   output_path?: string;
   asset_gen_id?: string;
   asset_folder?: string;
+  // ComfyUI server the item was routed to (null for other engines)
+  comfyui_server_id?: string | null;
 }
+
+// ==========================================
+// ComfyUI Servers
+// ==========================================
+
+/** Kinds of generation a ComfyUI server may be routed ("all" = everything) */
+export type ComfyUIAssetType = 'all' | 'image' | 'video' | 'audio' | 'background' | 'music';
+
+export interface ComfyUIServer {
+  id: string;
+  name: string;
+  url: string;
+  enabled: boolean;
+  /** Concurrent requests this server accepts */
+  max_concurrent: number;
+  asset_types: ComfyUIAssetType[];
+  /** "" = auto-detect */
+  output_dir: string;
+  /** "" = auto-detect; inputs are uploaded over HTTP when the folder is not on this machine */
+  input_dir: string;
+  /** The .env-backed server (COMFY_URL): editable, but not deletable */
+  is_default: boolean;
+}
+
+export interface ComfyUIAssetTypeInfo {
+  value: ComfyUIAssetType;
+  label: string;
+  description: string;
+}
+
+export interface ComfyUIServersResponse {
+  servers: ComfyUIServer[];
+  default_server_id: string;
+  asset_types: ComfyUIAssetTypeInfo[];
+}
+
+export interface ComfyUIServerGpu {
+  name: string | null;
+  vram_total: number | null; // bytes
+  vram_free: number | null; // bytes
+}
+
+/** Result of probing one server (live health / connection test) */
+export interface ComfyUIServerProbe {
+  online: boolean;
+  error: string | null;
+  comfyui_version: string | null;
+  gpus: ComfyUIServerGpu[];
+  queue_running: number;
+  queue_pending: number;
+}
+
+export interface ComfyUIServerStatus extends ComfyUIServer, ComfyUIServerProbe {
+  /** Items this app is currently running on the server */
+  active: number;
+  capacity: number;
+}
+
+/** Partial update — only the keys present are applied */
+export type ComfyUIServerFields = Partial<
+  Pick<ComfyUIServer, 'name' | 'url' | 'output_dir' | 'input_dir' | 'enabled' | 'max_concurrent' | 'asset_types'>
+>;
 
 export interface QueueEtaBreakdown {
   category: string; // image | video | narration | soundfx | music | other
@@ -707,6 +779,13 @@ export interface QueueStatistics {
   backgrounds: number;
   total_projects: number;
   eta?: QueueEta | null;
+  /** Why ComfyUI items are not starting (null when they flow) */
+  comfyui_wait?: ComfyuiWaitInfo | null;
+}
+
+export interface ComfyuiWaitInfo {
+  count: number;
+  reason: string;
 }
 
 export type ViewMode = 'flat' | 'grouped';

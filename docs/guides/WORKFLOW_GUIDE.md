@@ -29,7 +29,6 @@ Step 6: Narration (optional)
 
 **Input:** Video idea (text)
 **Output:** Raw idea text
-**File:** `input/story.txt` or command line argument
 
 The idea is the starting point for your video. It can be:
 
@@ -38,21 +37,14 @@ The idea is the starting point for your video. It can be:
 
 **How to provide idea:**
 
-```bash
-# Command line
-python core/main.py --idea "Your video idea here"
-
-# From file
-echo "Your video idea" > input/story.txt
-python core/main.py
-```
+Enter it in the **idea** field of the new-project dialog in the web UI.
 
 ### Step 2: Story Generation
 
 **Input:** Idea
 **Output:** Structured story with character descriptions, setting, and narrative arc
 **Module:** `core/story_engine.py`
-**Director:** `directors/story/{STORY_DIRECTOR}.txt`
+**Director:** a story template from `directors/story/` (e.g. `documentary/default.md`), selected in the new-project dialog
 
 The story is expanded into a full narrative including:
 
@@ -69,8 +61,6 @@ The story is expanded into a full narrative including:
 
 **Input:** Story
 **Output:** Visual scene breakdown with characters, locations, and visual elements
-**Module:** `core/scene_graph.py`
-**Director:** `directors/scene_graph/default.txt`
 
 The scene graph organizes the story into visual scenes:
 
@@ -88,7 +78,7 @@ The scene graph organizes the story into visual scenes:
 **Input:** Story + Scene Graph
 **Output:** Detailed shot list with camera movements and prompts
 **Module:** `core/shot_planner.py`
-**Director:** `directors/shots/{SHOTS_DIRECTOR}.txt`
+**Director:** a shots template from `directors/shots/` (e.g. `base/base_shots_standard.md`), selected in the new-project dialog
 
 Shots are planned with complete specifications:
 
@@ -121,11 +111,12 @@ Images are generated from the image prompts:
 **Configuration:**
 
 ```python
-# In config.py
-IMAGE_GENERATION_MODE = "gemini"  # or "comfyui"
-IMAGES_PER_SHOT = 1              # Number of variations
+# In config.py (or .env)
+IMAGE_GENERATION_MODE = "comfyui"  # "gemini", "comfyui", "geminiweb", or "flow"
+IMAGE_WORKFLOW = "krea2_reference" # active ComfyUI image workflow
+IMAGES_PER_SHOT = 1                # Number of variations
 IMAGE_ASPECT_RATIO = "16:9"
-IMAGE_RESOLUTION = "1280"
+IMAGE_RESOLUTION = "2048"
 ```
 
 ### Step 5: Video Rendering
@@ -148,10 +139,10 @@ Videos are rendered by:
 **Configuration:**
 
 ```python
-# In config.py
-DEFAULT_SHOT_LENGTH = 6.0      # Seconds per shot
+# In config.py (or .env)
+DEFAULT_SHOT_LENGTH = 5.0      # Seconds per shot
 VIDEO_FPS = 16                 # Frames per second
-VIDEO_RENDER_TIMEOUT = 1800    # Max wait time (30 min)
+VIDEO_RENDER_TIMEOUT = 900    # Max wait time (15 min)
 ```
 
 **Multi-Camera LoRA System:**
@@ -194,8 +185,8 @@ Each video generation creates a project:
 
 ```
 output/projects/project_YYYYMMDD_HHMMSS/
+├── project_YYYYMMDD_HHMMSS_meta.json
 ├── story.json
-├── scene_graph.json
 ├── shots.json
 ├── images/
 │   ├── shot_001_001.png
@@ -208,19 +199,19 @@ output/projects/project_YYYYMMDD_HHMMSS/
 ├── narration/
 │   ├── narration.txt
 │   └── narration.mp3
-└── project.json
+└── music/
 ```
 
 ### Project Tracking
 
-The `project.json` file tracks progress:
+The project's meta file tracks progress:
 
 ```json
 {
   "project_id": "project_20260210_174844",
   "idea": "A beautiful sunset over the ocean",
   "status": "completed",
-  "steps_completed": ["story", "scene_graph", "shots", "images", "videos"],
+  "steps": { "story": true, "scene_graph": true, "shots": true, "images": true, "videos": true },
   "total_shots": 5,
   "images_generated": 5,
   "videos_rendered": 5,
@@ -231,134 +222,72 @@ The `project.json` file tracks progress:
 
 ## Execution Modes
 
-### Auto Mode (Default)
-
-Automatically proceeds through all steps:
-
-```python
-# In config.py
-AUTO_STEP_MODE = True
-```
-
-### Manual Mode
-
-Stop after each step for review:
-
-```python
-# In config.py
-AUTO_STEP_MODE = False
-```
-
-Resume from specific step:
-
-```bash
-python core/main.py --project project_20260210_174844 --step 4
-```
+In the web UI, each stage runs from the project page — generate the story, then scenes, then shots, then images and videos. You can review and edit the output of each step (story text, scene list, shot prompts) before continuing, or let the batch generation run everything through the queue with live progress and ETA.
 
 ## Regeneration
 
-Regenerate specific components:
+Regenerate from the project page in the web UI:
 
-```bash
-# Regenerate images only
-python regenerate.py --project project_20260210_174844 --images
-
-# Regenerate videos only
-python regenerate.py --project project_20260210_174844 --videos
-
-# Regenerate specific shots
-python regenerate.py --project project_20260210_174844 --shots 1,2,3
-```
+- **Regenerate images** — use the per-shot "regenerate image" button
+- **Regenerate videos** — use the per-shot "regenerate video" button
+- **Regenerate specific shots** — open the shot and re-run just that shot
 
 ## Customization
 
 ### Custom Directors
 
-Create custom prompt templates in `directors/`:
-
-```bash
-# Create custom story director
-echo "Your custom story prompt..." > directors/story/cinematic.txt
-
-# Use custom director
-python core/main.py --story-director cinematic
-```
+Create custom prompt templates in `directors/` — e.g. save a custom story prompt as `directors/story/cinematic.md`. The director is auto-discovered and appears on the **Directors page**, where you can select it for new projects.
 
 ### Custom Workflows
 
-Modify ComfyUI workflows in `workflow/`:
+Modify ComfyUI workflows in `workflow/` — files are auto-discovered on startup:
 
 ```
 workflow/
 ├── video/
-│   └── wan22_workflow.json      # Main video generation
+│   └── wan22_workflow.json      # Main video generation (default)
 ├── image/
-│   └── image_generation_workflow.json  # Image generation
+│   └── krea2_reference.json     # Image generation (default)
 └── voice/
-    └── tts_workflow.json        # Text-to-speech
+    └── tts_workflow_example.json  # Text-to-speech
 ```
 
-### Custom Node IDs
+### Workflow Discovery and Node Tags
 
-Update node IDs in `config.py` to match your workflow:
+Node IDs are **auto-detected** per workflow — there are no node-ID settings to
+maintain in `config.py`. Detection uses title tags first, then class-type
+heuristics:
 
-```python
-# After modifying your ComfyUI workflow
-LOAD_IMAGE_NODE_ID = "97"     # Update to your LoadImage node ID
-MOTION_PROMPT_NODE_ID = "93"  # Update to your CLIPTextEncode node ID
-WAN_VIDEO_NODE_ID = "98"      # Update to your WanImageToVideo node ID
-```
+- Video: `[prompt]`, `[image_in]`, `[video_out]`, `[seed]`, `[ref_N]` (r2v reference slots; FLFI2V uses `[image_in_first]` / `[image_in_last]`)
+- Images: `[positive]`, `[negative]`, `[ksampler]`, `[vae]`, `[save]`; IPAdapter flows use `[reference]` / `[ipadapter]`
 
-## Command-Line Options
+To add a workflow: save it (API format preferred) into `workflow/video/` or
+`workflow/image/`, tag its nodes, restart the web UI, and pick it in the
+new-project dialog (or set `VIDEO_WORKFLOW` / `IMAGE_WORKFLOW` in `.env`).
 
-```bash
-# Basic usage
-python core/main.py --idea "Your video idea"
+## Web UI Project Options
 
-# Specify max shots
-python core/main.py --idea "Your idea" --max-shots 3
+The new-project dialog in the web UI exposes the main generation options:
 
-# Specify shot length
-python core/main.py --idea "Your idea" --shot-length 10
-
-# Continue from project
-python core/main.py --project project_20260210_174844
-
-# Start from specific step
-python core/main.py --project project_20260210_174844 --step 4
-
-# Use custom directors
-python core/main.py --story-director dramatic --shots-director artistic
-
-# Enable narration
-python core/main.py --generate-narration --tts-voice en-GB-SoniaNeural
-```
+- **Idea** — your video idea text
+- **Story director / Shots director** — pick from the available directors
+- **Max shots** — cap the number of shots
+- **Shot length** — seconds per shot
+- **Video / Image workflows** — choose the ComfyUI workflows to use
+- **Narration** — enable TTS and pick a voice via the settings
 
 ## Error Handling
 
 ### Crash Recovery
 
-If the pipeline crashes, it can resume:
-
-```bash
-# Automatically resume last project
-python core/main.py
-
-# Or specify project
-python core/main.py --project project_20260210_174844
-```
+All progress is saved per project. If the app or pipeline stops, reopen the project from the **Projects page** — incomplete projects are detected automatically and you can continue from the last completed step.
 
 ### Failed Shots
 
 Failed video renders are tracked and can be regenerated:
 
-```bash
-# View failed shots in project summary
-python core/main.py --project project_20260210_174844
-
-# Regenerate failed shots only
-python regenerate.py --project project_20260210_174844 --videos --failed-only
-```
+- Check shot status on the project page to spot failures
+- Use the per-shot "regenerate video" button to re-render only the failed shots
 
 ## Performance Optimization
 
@@ -372,7 +301,7 @@ Images are generated sequentially, but you can adjust:
 ### Video Rendering
 
 - Reduce `DEFAULT_SHOT_LENGTH` for faster renders
-- Lower resolution: `IMAGE_RESOLUTION = "1024"` instead of `"1280"`
+- Lower resolution: `IMAGE_RESOLUTION = "1024"` instead of `"2048"`
 - Use faster FPS: `VIDEO_FPS = 16` (recommended for Wan 2.2)
 
 ### API Rate Limits
@@ -399,18 +328,18 @@ Check the error message and:
 If video rendering exceeds timeout:
 
 ```python
-# Increase timeout in config.py
-VIDEO_RENDER_TIMEOUT = 3600  # 60 minutes
+# Increase timeout in config.py (or VIDEO_RENDER_TIMEOUT in .env)
+VIDEO_RENDER_TIMEOUT = 1800  # 30 minutes
 ```
 
 Check ComfyUI console for errors.
 
 ### Image Generation Fails
 
-- Ensure API key is valid: `echo $GEMINI_API_KEY`
+- Ensure API key is valid (for the Gemini image mode)
 - Check internet connection
 - Verify `IMAGE_GENERATION_MODE` setting
-- Try switching between "gemini" and "comfyui"
+- For ComfyUI mode: check ComfyUI is running and the console for errors
 
 ## See Also
 

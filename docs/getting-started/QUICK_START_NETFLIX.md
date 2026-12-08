@@ -5,35 +5,19 @@
 
 ### Step 1: Choose Your Idea
 
-Pick from examples or create your own:
-
-**Option A: Use Example Ideas**
-```bash
-cd input/examples
-cat netflix_style_ideas.md
-```
-
-**Option B: Create Your Own**
-```bash
-echo "An amateur astronomer receives a mysterious signal from deep space. When it decodes, it's coordinates to a location that shouldn't exist." > my_mystery.txt
-```
+Browse `input/examples/netflix_style_ideas.md` for inspiration, or write your own — for example: "An amateur astronomer receives a mysterious signal from deep space. When it decodes, it's coordinates to a location that shouldn't exist."
 
 ### Step 2: Generate Story
 
-```bash
-# With example ideas
-python core/main.py --story-director netflix_documentary --idea-file "input/examples/netflix_style_ideas.md"
-
-# With your own idea
-python core/main.py --story-director netflix_documentary --idea-file my_mystery.txt
-
-# Or inline
-python core/main.py --story-director netflix_documentary --idea "A small town where five people vanished overnight without trace"
-```
+1. Start the web UI (`python web_ui/start.py`) and click **New Project**
+2. Paste your idea, e.g. "A small town where five people vanished overnight without trace"
+3. Select **netflix_documentary** as the story director
+4. Choose your shots director, shot count/duration, resolution, and aspect ratio
+5. Generate the story
 
 ### Step 3: Review Generated Story
 
-The output will be saved to:
+The output is saved to:
 ```
 output/projects/project_XXXXXX_XXXXXX/story.json
 ```
@@ -47,10 +31,7 @@ Look for:
 
 ### Step 4: Continue Pipeline
 
-```bash
-# Story generates automatically, continue to shots
-python core/main.py --step 4
-```
+Continue in the web UI: generate scenes, then shots, then images and videos — progress is shown live on the project page.
 
 ## 🎯 Netflix Style Characteristics
 
@@ -117,22 +98,14 @@ Expect cinematic scenes with:
 
 ## 📚 Full Documentation
 
-- `NETFLIX_DOCUMENTARY_DIRECTOR.md` - Comprehensive guide
-- `NETFLIX_DIRECTOR_SUMMARY.md` - Implementation details
+- [Netflix Documentary Director](../directors/NETFLIX_DOCUMENTARY_DIRECTOR.md) - Comprehensive guide
 - `input/examples/netflix_style_ideas.md` - 15+ example ideas
 
-## 🚀 Quick Commands
+## 🚀 Quick Start in the Web UI
 
-```bash
-# List all story directors
-python -c "from core.director_loader import DirectorLoader; print(DirectorLoader().list_directors('story'))"
-
-# Verify Netflix director works
-python -c "from core.director_loader import load_director_prompt; print(load_director_prompt('story', 'test', 'netflix_documentary')[:200])"
-
-# Generate with example idea
-python core/main.py --story-director netflix_documentary --idea "A mysterious signal from deep space"
-```
+1. Start the app (`python web_ui/start.py`) and open the **Directors page** to browse all story directors
+2. Create a new project with **netflix_documentary** as the story director
+3. Enter an idea, e.g. "A mysterious signal from deep space", and generate
 
 ## ✨ Tips
 

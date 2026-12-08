@@ -140,20 +140,6 @@ def test_generation_type_music_value():
     assert GenerationType.MUSIC.value == "music"
 
 
-def test_scene_graph_passes_music_prompt():
-    from core.scene_graph import build_scene_graph
-
-    story = {
-        "scenes": [
-            {"location": "Rooftop", "action": "Chase", "emotion": "Tense",
-             "characters": "Alex", "narration": "...", "music_prompt": "pulsing synths, 120 BPM"},
-        ]
-    }
-    graph = build_scene_graph(story)
-    assert len(graph) == 1
-    assert graph[0]["music_prompt"] == "pulsing synths, 120 BPM"
-
-
 def test_get_next_music_version(tmp_path):
     import web_ui.backend.services.generation_service as gs
 

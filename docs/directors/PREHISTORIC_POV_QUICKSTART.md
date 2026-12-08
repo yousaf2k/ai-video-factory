@@ -9,16 +9,11 @@ The `prehistoric_pov` directors create immersive **first-person dinosaur documen
 
 ### Generate a POV Dinosaur Documentary
 
-```bash
-# 1. Generate story with POV director
-python core/main.py --story-director prehistoric_pov --idea "Time traveler encounters T-Rex in Cretaceous forest"
-
-# 2. Generate POV images (hands visible in every shot)
-python core/main.py --image-director prehistoric_pov --resume [project_id]
-
-# 3. Render video
-python core/main.py --resume [project_id] --render
-```
+1. **Create a project** in the web UI with story director **prehistoric_pov** and
+   shots director **prehistoric_pov**, then enter your idea —
+   *"Time traveler encounters T-Rex in Cretaceous forest"*
+2. **Generate Story**, then generate images (hands visible in every shot) per scene/shot
+3. **Generate videos** for each shot (per-shot button or batch via the queue page)
 
 ## Key Features
 
@@ -84,20 +79,20 @@ Every POV prompt includes:
 
 ## Full Documentation
 
-See `docs/PREHISTORIC_POV_GUIDE.md` for complete guide with examples, best practices, and troubleshooting.
+See [PREHISTORIC_POV_GUIDE.md](PREHISTORIC_POV_GUIDE.md) for complete guide with examples, best practices, and troubleshooting.
 
 ## Files Created
 
-- ✅ `directors/story/prehistoric_pov.md` (~301 lines)
-- ✅ `directors/image/prehistoric_pov.md` (~276 lines)
-- ✅ `docs/PREHISTORIC_POV_GUIDE.md` (~617 lines)
+- ✅ `directors/story/documentary/prehistoric_pov.md` (~301 lines)
+- ✅ `directors/shots/prehistoric_pov.md` (~276 lines)
+- ✅ `docs/directors/PREHISTORIC_POV_GUIDE.md` (~617 lines)
 - ✅ `config.py` updated (added prehistoric_pov options)
 
 ---
 
 **Ready to create immersive POV dinosaur documentaries!** 🦖
 
-Use `--story-director prehistoric_pov --image-director prehistoric_pov` to activate.
+Select **prehistoric_pov** as both story and shots director in the new-project dialog to activate.
 
 ---
 **Related docs:** [Director authoring rules (AGENTS.md)](../../AGENTS.md) · [API Reference](../reference/API_REFERENCE.md) · [📚 Index](../DOCS_INDEX.md)

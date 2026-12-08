@@ -1837,6 +1837,12 @@ AGENT_CONTEXT_LIMIT_TOKENS = int(os.getenv("AGENT_CONTEXT_LIMIT_TOKENS", "0"))
 # each agent prompt.
 AGENT_HISTORY_MAX_MESSAGES = int(os.getenv("AGENT_HISTORY_MAX_MESSAGES", "40"))
 
+# Agent vision (view_image): images are downscaled to this longest side before
+# they are sent to the model, and at most this many images from the current
+# turn travel with one agent prompt.
+AGENT_VISION_MAX_PIXELS = int(os.getenv("AGENT_VISION_MAX_PIXELS", "1568"))
+AGENT_VISION_MAX_IMAGES = int(os.getenv("AGENT_VISION_MAX_IMAGES", "4"))
+
 # Reasoning/thinking effort per provider: defined in the THINKING LEVEL
 # CONFIGURATION section below (standard levels for every provider, mapped to
 # each model's real value via its thinkingLevelMap in models.json). The agent

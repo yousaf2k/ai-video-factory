@@ -29,6 +29,7 @@ from core.project_manager import ProjectManager
 from core.image_generator import generate_images_for_shots
 from core.shot_planner import plan_shots, effective_shots_director
 from core.logger_config import get_logger
+from core import comfyui_servers
 from web_ui.backend.websocket.manager import manager
 from web_ui.backend.models.story import ProjectType
 
@@ -65,6 +66,9 @@ class GenerationService:
         self.queued_scenes: dict[str, set[int]] = {}
         self.active_shots: dict[str, int] = {}
         self.active_scenes: dict[str, int] = {}
+        # (project_id, scene_id) -> (server_id, prompt_id) of a scene narration
+        # currently rendering on ComfyUI TTS
+        self._scene_comfyui_prompts: dict[tuple, tuple] = {}
 
         # Track active queue items for progress updates
         # Maps (project_id, shot_index, generation_type) -> item_id
@@ -127,7 +131,76 @@ class GenerationService:
             return getattr(config, 'TTS_METHOD', 'local')
         elif item.generation_type == GenerationType.MUSIC:
             return item.music_mode or getattr(config, 'MUSIC_GENERATION_MODE', 'comfyui')
+        elif item.generation_type == GenerationType.SOUNDFX:
+            return 'comfyui'  # sound FX only ever render on ComfyUI
         return 'other'
+
+    def _save_comfyui_prompt_id(self, item: QueueItem, prompt_id: str):
+        """Record which server and prompt an item is running as. Both the deep
+        resume after a restart (re-attach instead of re-render) and targeted
+        cancel need them. Prompt ids arrive here from comfy_client.submit() via
+        the item's server binding, and from the image path's own callback."""
+        from core import comfyui_servers
+        server_id = comfyui_servers.current_server().id
+        if item.comfyui_prompt_id == prompt_id and item.comfyui_server_id == server_id:
+            return
+        item.comfyui_prompt_id = prompt_id
+        item.comfyui_server_id = server_id
+        if item.status != QueueItemStatus.CANCELLED:
+            get_queue_service().update_item(item)
+        logger.debug(f"Saved ComfyUI prompt ID {prompt_id} (server '{server_id}') for item {item.item_id}")
+
+    def interrupt_item(self, item: QueueItem):
+        """Stop the ComfyUI work behind an active queue item: on the server it
+        was routed to and, once its prompt id is known, only that prompt."""
+        from core import comfy_client, comfyui_servers
+        server = comfyui_servers.get_server(item.comfyui_server_id)
+        if server is None and item.comfyui_prompt_id:
+            # Not routed to a known server (predates routing, or its server was
+            # removed since): the prompt id is all there is to go on, and both
+            # cases started on the default server
+            server = comfyui_servers.get_server(comfyui_servers.DEFAULT_SERVER_ID)
+        if server is None:
+            # No server, no prompt id yet: the legacy stop-everything
+            comfy_client.cancel_all()
+        elif item.comfyui_prompt_id:
+            comfy_client.cancel_prompt(item.comfyui_prompt_id, server=server)
+        else:
+            # No prompt id yet: stop and flush that server's queue, as the
+            # single-server cancel did — scoped to this server
+            comfy_client.cancel_all(server)
+
+    def _interrupt_items(self, items) -> None:
+        """Interrupt the ComfyUI renders behind queue items that were active.
+
+        Callers pass the items they captured BEFORE marking them cancelled
+        (see cancel_project): by status alone they are no longer findable."""
+        for item in items:
+            try:
+                if self.get_item_engine(item) == 'comfyui':
+                    self.interrupt_item(item)
+            except Exception as e:
+                logger.warning(f"Could not interrupt ComfyUI item {item.item_id}: {e}")
+
+    def _track_scene_prompt(self, project_id: str, scene_id: int):
+        """Prompt sink for a scene narration render. Narration runs outside the
+        queue, so it tracks its ComfyUI prompt itself (see
+        _interrupt_scene_narration)."""
+        def track(prompt_id: str):
+            self._scene_comfyui_prompts[(project_id, scene_id)] = (
+                comfyui_servers.current_server().id, prompt_id)
+        return track
+
+    def _interrupt_scene_narration(self, project_id: str, scene_id: int) -> None:
+        """Stop the ComfyUI TTS prompt a scene narration is rendering."""
+        from core import comfy_client
+        tracked = self._scene_comfyui_prompts.get((project_id, scene_id))
+        if not tracked:
+            return  # not rendering on ComfyUI (other TTS method, or no prompt yet)
+        server_id, prompt_id = tracked
+        server = comfyui_servers.get_server(server_id)
+        if server is not None:
+            comfy_client.cancel_prompt(prompt_id, server=server)
 
     def _get_project_video_generation_type(self, project_id: str) -> str:
         """Project's visual input strategy: 'i2v' (default), 'r2v' or 't2v'.
@@ -221,62 +294,86 @@ class GenerationService:
 
         logger.info(f"Queue processor started with per-engine concurrency limits: {limits}")
 
-        async def process_single_item(item: QueueItem, engine: str):
-            """Process a single queue item with per-engine semaphore control"""
-            async with get_semaphore(engine):
-                self.running_item_ids.add(item.item_id)
-                try:
-                    logger.info(f"Processing queue item {item.item_id}: {item.generation_type.value} for shot {item.shot_index} on {engine}")
-                    print(f"[DEBUG] getting queue_service", flush=True)
-                    # Mark as active
-                    queue_service = get_queue_service()
-                    print(f"[DEBUG] mark_active", flush=True)
-                    queue_service.mark_active(item.item_id)
-                    print(f"[DEBUG] finished mark_active", flush=True)
+        async def process_single_item(item: QueueItem, engine: str, server=None):
+            """Process a single queue item.
 
-                    # Process the item based on generation type
-                    print(f"[DEBUG] routing generation type", flush=True)
-                    if item.generation_type in [GenerationType.IMAGE, GenerationType.THEN_IMAGE, GenerationType.NOW_IMAGE]:
-                        print(f"[DEBUG] routing to process_image_generation", flush=True)
-                        await self._process_image_generation(item)
-                    elif item.generation_type == GenerationType.ASSET_IMAGE:
-                        await self._process_asset_image_generation(item)
-                    elif item.generation_type == GenerationType.ASSET_VIDEO:
-                        await self._process_asset_video_generation(item)
-                    elif item.generation_type == GenerationType.CHARACTER_IMAGE:
-                        await self._process_character_generation(item)
-                    elif item.generation_type == GenerationType.PROP_IMAGE:
-                        await self._process_prop_generation(item)
-                    elif item.generation_type in [GenerationType.VIDEO, GenerationType.MEETING_VIDEO, GenerationType.DEPARTURE_VIDEO]:
-                        print(f"[DEBUG] routing to process_video_generation", flush=True)
-                        await self._process_video_generation(item)
-                    elif item.generation_type == GenerationType.NARRATION:
-                        await self._process_narration_generation(item)
-                    elif item.generation_type == GenerationType.BACKGROUND:
-                        await self._process_background_generation(item)
-                    elif item.generation_type == GenerationType.SOUNDFX:
-                        await self._process_soundfx_generation(item)
-                    elif item.generation_type == GenerationType.MUSIC:
-                        await self._process_music_generation(item)
-                    elif item.generation_type == GenerationType.THUMBNAIL:
-                        await self._process_thumbnail_generation(item)
-                    else:
-                        logger.warning(f"Unknown generation type: {item.generation_type}")
-                        queue_service.mark_failed(item.item_id, f"Unknown generation type: {item.generation_type}")
+            ComfyUI items carry the server selected for them (`server`, its
+            slot already reserved by the routing pass): that server is bound as
+            the target of every ComfyUI call the item makes and learns the
+            item's prompt id, and its slot is held until the item settles.
+            Other engines take their per-engine semaphore instead."""
+            binding = None
+            if server is not None:
+                binding = comfyui_servers.bind(
+                    server, on_prompt=lambda prompt_id: self._save_comfyui_prompt_id(item, prompt_id))
+                # On the item right away so cancel paths can target this server
+                # even before a prompt id arrives
+                item.comfyui_server_id = server.id
+            try:
+                if server is not None:
+                    await run_queue_item(item, engine)
+                else:
+                    async with get_semaphore(engine):
+                        await run_queue_item(item, engine)
+            finally:
+                if binding is not None:
+                    comfyui_servers.unbind(binding)
+                    comfyui_servers.release(server.id)
 
-                except Exception as e:
-                    logger.error(f"Error processing queue item {item.item_id}: {e}")
-                    queue_service = get_queue_service()
-                    
-                    # Check if already cancelled by user (e.g. via API)
-                    current_item = queue_service.get_item(item.item_id)
-                    if current_item and current_item.status in [QueueItemStatus.CANCELLED, QueueItemStatus.PAUSED]:
-                        logger.info(f"Item {item.item_id} was cancelled, skipping failure status update")
-                        return
-                        
-                    queue_service.mark_failed(item.item_id, str(e))
-                finally:
-                    self.running_item_ids.discard(item.item_id)
+        async def run_queue_item(item: QueueItem, engine: str):
+            self.running_item_ids.add(item.item_id)
+            try:
+                logger.info(f"Processing queue item {item.item_id}: {item.generation_type.value} for shot {item.shot_index} on {engine}")
+                print(f"[DEBUG] getting queue_service", flush=True)
+                # Mark as active
+                queue_service = get_queue_service()
+                print(f"[DEBUG] mark_active", flush=True)
+                queue_service.mark_active(item.item_id)
+                print(f"[DEBUG] finished mark_active", flush=True)
+
+                # Process the item based on generation type
+                print(f"[DEBUG] routing generation type", flush=True)
+                if item.generation_type in [GenerationType.IMAGE, GenerationType.THEN_IMAGE, GenerationType.NOW_IMAGE]:
+                    print(f"[DEBUG] routing to process_image_generation", flush=True)
+                    await self._process_image_generation(item)
+                elif item.generation_type == GenerationType.ASSET_IMAGE:
+                    await self._process_asset_image_generation(item)
+                elif item.generation_type == GenerationType.ASSET_VIDEO:
+                    await self._process_asset_video_generation(item)
+                elif item.generation_type == GenerationType.CHARACTER_IMAGE:
+                    await self._process_character_generation(item)
+                elif item.generation_type == GenerationType.PROP_IMAGE:
+                    await self._process_prop_generation(item)
+                elif item.generation_type in [GenerationType.VIDEO, GenerationType.MEETING_VIDEO, GenerationType.DEPARTURE_VIDEO]:
+                    print(f"[DEBUG] routing to process_video_generation", flush=True)
+                    await self._process_video_generation(item)
+                elif item.generation_type == GenerationType.NARRATION:
+                    await self._process_narration_generation(item)
+                elif item.generation_type == GenerationType.BACKGROUND:
+                    await self._process_background_generation(item)
+                elif item.generation_type == GenerationType.SOUNDFX:
+                    await self._process_soundfx_generation(item)
+                elif item.generation_type == GenerationType.MUSIC:
+                    await self._process_music_generation(item)
+                elif item.generation_type == GenerationType.THUMBNAIL:
+                    await self._process_thumbnail_generation(item)
+                else:
+                    logger.warning(f"Unknown generation type: {item.generation_type}")
+                    queue_service.mark_failed(item.item_id, f"Unknown generation type: {item.generation_type}")
+
+            except Exception as e:
+                logger.error(f"Error processing queue item {item.item_id}: {e}")
+                queue_service = get_queue_service()
+
+                # Check if already cancelled by user (e.g. via API)
+                current_item = queue_service.get_item(item.item_id)
+                if current_item and current_item.status in [QueueItemStatus.CANCELLED, QueueItemStatus.PAUSED]:
+                    logger.info(f"Item {item.item_id} was cancelled, skipping failure status update")
+                    return
+
+                queue_service.mark_failed(item.item_id, str(e))
+            finally:
+                self.running_item_ids.discard(item.item_id)
 
         # Track active tasks by engine
         active_tasks_by_engine = {
@@ -295,6 +392,8 @@ class GenerationService:
 
                 # Check if queue is paused
                 if queue_service.is_paused():
+                    # Held by the pause, not by the servers
+                    queue_service.set_comfyui_wait(None)
                     try:
                         await asyncio.wait_for(self._loop_wake_up.wait(), timeout=5.0)
                         self._loop_wake_up.clear()
@@ -310,6 +409,8 @@ class GenerationService:
                 queued_items = queue_service.get_queue(status=QueueItemStatus.QUEUED)
 
                 if not queued_items:
+                    # Nothing waiting: no stale "waiting for ComfyUI" banner
+                    queue_service.set_comfyui_wait(None)
                     # No items to process, wait for wake-up or timeout
                     try:
                         await asyncio.wait_for(self._loop_wake_up.wait(), timeout=2.0)
@@ -348,43 +449,29 @@ class GenerationService:
                 items_to_process = []
                 project_shots_cache = {}
                 from web_ui.backend.models.queue import PriorityUpdateRequest
-                
-                comfyui_is_running = None
-                
+
+                # ComfyUI items are routed per server (asset type, health, free
+                # slots); one health refresh per pass, for all of them
+                comfyui_health = None
+                comfyui_waiting = []   # (asset type) of items no server could take
+
                 for item in queued_items:
                     engine = self.get_item_engine(item)
-                    
-                    if engine == 'comfyui':
-                        if comfyui_is_running is None:
-                            from core.comfy_client import is_comfyui_running
-                            comfyui_is_running = await asyncio.to_thread(is_comfyui_running)
-                            
-                        if not comfyui_is_running:
-                            if not hasattr(self, '_last_comfy_wait_log') or time.time() - getattr(self, '_last_comfy_wait_log', 0) > 10:
-                                logger.info(f"ComfyUI is not running. Waiting for ComfyUI to start before processing item {item.item_id}...")
-                                self._last_comfy_wait_log = time.time()
-                            continue
 
-                    if engine not in available_slots_by_engine:
-                        available_slots_by_engine[engine] = max(0, get_limit_for_engine(engine) - len(active_tasks_by_engine.get(engine, set())))
-                        if engine not in active_tasks_by_engine:
-                            active_tasks_by_engine[engine] = set()
-
-                    if available_slots_by_engine[engine] <= 0:
-                        continue
-                        
+                    # Dependencies first — an item that has to wait must not
+                    # hold a slot or a server
                     is_ready = True
                     skip_reason = None
-                    
+
                     try:
                         if item.generation_type in [GenerationType.VIDEO, GenerationType.MEETING_VIDEO, GenerationType.DEPARTURE_VIDEO, GenerationType.THEN_IMAGE]:
                             if item.project_id not in project_shots_cache:
                                 project_shots_cache[item.project_id] = self.project_manager.get_shots(item.project_id)
-                            
+
                             shots = project_shots_cache[item.project_id]
                             if shots and item.shot_index is not None and 0 < item.shot_index <= len(shots):
                                 shot = shots[item.shot_index - 1]
-                                
+
                                 if item.generation_type == GenerationType.VIDEO:
                                     if not shot.get('image_generated', False):
                                         # r2v/t2v projects generate videos without
@@ -399,30 +486,70 @@ class GenerationService:
                                 elif item.generation_type == GenerationType.THEN_IMAGE:
                                     # DECISION: For 'Then vs now Actor Face' director, we don't require NOW image first
                                     is_actor_face = self._is_actor_face_director(item.project_id)
-                                    
+
                                     if not is_actor_face and not shot.get('now_image_generated', False):
                                         is_ready = False
                                         skip_reason = "NOW image not generated"
-                        
-                        if is_ready:
-                            items_to_process.append((item, engine))
-                            available_slots_by_engine[engine] -= 1
+
                     except Exception as meta_err:
                         logger.error(f"Failed to load metadata for project {item.project_id} while processing item {item.item_id}: {meta_err}")
                         # Skip this item for now as we can't verify dependencies
                         continue
-                    else:
+
+                    if not is_ready:
                         # Only log every 30 seconds per item to avoid spam
                         if not hasattr(self, '_skip_log_times'): self._skip_log_times = {}
                         now = time.time()
                         if now - self._skip_log_times.get(item.item_id, 0) > 30:
                             logger.info(f"Skipping queue item {item.item_id} ({item.generation_type.value} for shot {item.shot_index}) - {skip_reason}. Waiting for dependencies.")
                             self._skip_log_times[item.item_id] = now
-                        
-                        # NO update_priority here to avoid heavy disk writes in the loop
 
-                for item, engine in items_to_process:
-                    task = asyncio.create_task(process_single_item(item, engine))
+                        # NO update_priority here to avoid heavy disk writes in the loop
+                        continue
+
+                    server = None
+                    if engine == 'comfyui':
+                        # Route to the least busy enabled server for this kind
+                        # of asset; reserves that server's slot. The server
+                        # already running the item's prompt (deep resume after
+                        # a restart) is preferred so the prompt is re-attached.
+                        if comfyui_health is None:
+                            comfyui_health = await asyncio.to_thread(comfyui_servers.refresh_health)
+                        asset_type = comfyui_servers.asset_type_for(item.generation_type)
+                        server = comfyui_servers.select_server(
+                            asset_type,
+                            prefer_id=item.comfyui_server_id if item.comfyui_prompt_id else None)
+                        if server is None:
+                            comfyui_waiting.append(asset_type)
+                            if time.time() - getattr(self, '_last_comfy_wait_log', 0) > 10:
+                                logger.info(f"Waiting: {comfyui_servers.wait_reason(asset_type)}. "
+                                            f"Holding queue item {item.item_id}...")
+                                self._last_comfy_wait_log = time.time()
+                            continue
+                        if item.comfyui_prompt_id and item.comfyui_server_id != server.id:
+                            # The recorded prompt lives on another server: it
+                            # cannot be re-attached here, render fresh
+                            item.comfyui_prompt_id = None
+                    else:
+                        if engine not in available_slots_by_engine:
+                            available_slots_by_engine[engine] = max(0, get_limit_for_engine(engine) - len(active_tasks_by_engine.get(engine, set())))
+                            if engine not in active_tasks_by_engine:
+                                active_tasks_by_engine[engine] = set()
+
+                        if available_slots_by_engine[engine] <= 0:
+                            continue
+                        available_slots_by_engine[engine] -= 1
+
+                    items_to_process.append((item, engine, server))
+
+                # Surface "why are my items not starting" in the Queue UI
+                queue_service.set_comfyui_wait(
+                    {"count": len(comfyui_waiting),
+                     "reason": comfyui_servers.wait_reason(comfyui_waiting[0])}
+                    if comfyui_waiting else None)
+
+                for item, engine, server in items_to_process:
+                    task = asyncio.create_task(process_single_item(item, engine, server))
                     if engine not in active_tasks_by_engine:
                         active_tasks_by_engine[engine] = set()
                     active_tasks_by_engine[engine].add(task)
@@ -496,11 +623,7 @@ class GenerationService:
             print(f"[DEBUG] ABOUT TO AWAIT regenerate_shot_image for item {item.item_id}", flush=True)
             
             def save_prompt_id(pid):
-                item.comfyui_prompt_id = pid
-                queue_service = get_queue_service()
-                if item.status != QueueItemStatus.CANCELLED:
-                    queue_service.update_item(item)
-                    logger.debug(f"Saved ComfyUI prompt ID {pid} for item {item.item_id}")
+                self._save_comfyui_prompt_id(item, pid)
 
             # Call regenerate_shot_image with overrides from the queue item
             await self.regenerate_shot_image(
@@ -544,9 +667,7 @@ class GenerationService:
             svc.set_progress(item.asset_gen_id, pct)
 
         def on_prompt_id(pid):
-            item.comfyui_prompt_id = pid
-            if item.status != QueueItemStatus.CANCELLED:
-                queue_service.update_item(item)
+            self._save_comfyui_prompt_id(item, pid)
 
         svc.mark_running(item.asset_gen_id)
         try:
@@ -752,6 +873,20 @@ class GenerationService:
 
         logger.info(f"Force starting queue item {item_id} ({item.generation_type.value})")
 
+        # ComfyUI items need a server. Force start bypasses the concurrency
+        # limit, but the server must still be enabled, online and allowed to
+        # generate this kind of asset.
+        server = None
+        if self.get_item_engine(item) == 'comfyui':
+            asset_type = comfyui_servers.asset_type_for(item.generation_type)
+            server = comfyui_servers.select_server(
+                asset_type, prefer_id=item.comfyui_server_id if item.comfyui_prompt_id else None,
+                force=True)
+            if server is None:
+                raise RuntimeError(
+                    f"Cannot start: {comfyui_servers.wait_reason(asset_type)}. "
+                    f"Add or enable a ComfyUI server for it on the Configuration page.")
+
         # 1. Reset state to QUEUED so it can be marked active
         if item.status == QueueItemStatus.PAUSED:
             queue_service.resume_item(item_id)
@@ -759,12 +894,22 @@ class GenerationService:
             # Use requeue to reset counters/paths
             queue_service.requeue_item(item_id)
 
+        if server is not None:
+            # A prompt recorded on another server cannot be re-attached here
+            if item.comfyui_prompt_id and item.comfyui_server_id != server.id:
+                item.comfyui_prompt_id = None
+            item.comfyui_server_id = server.id
+
         # Re-fetch item to ensure state sync, then force mark to ACTIVE 
         # to guarantee the core processor doesn't pick it up too
         queue_service.mark_active(item_id)
 
         # 2. Trigger task execution in background bypassing semaphore
         async def run_now():
+            binding = None
+            if server is not None:
+                binding = comfyui_servers.bind(
+                    server, on_prompt=lambda prompt_id: self._save_comfyui_prompt_id(item, prompt_id))
             try:
                 if item.generation_type in [GenerationType.IMAGE, GenerationType.THEN_IMAGE, GenerationType.NOW_IMAGE]:
                     await self._process_image_generation(item)
@@ -788,6 +933,10 @@ class GenerationService:
                 logger.error(f"Force start failed executing task {item_id}: {e}")
                 # _process triggers usually handle failure markings internally
                 # but single_image handlers lift exceptions
+            finally:
+                if binding is not None:
+                    comfyui_servers.unbind(binding)
+                    comfyui_servers.release(server.id)
 
         # Execute immediately
         asyncio.create_task(run_now())
@@ -830,11 +979,7 @@ class GenerationService:
             project_title = self._gemini_chat_title(story, item.project_id)
 
             def save_prompt_id(pid):
-                item.comfyui_prompt_id = pid
-                queue_service = get_queue_service()
-                if item.status != QueueItemStatus.CANCELLED:
-                    queue_service.update_item(item)
-                    logger.debug(f"Saved ComfyUI video prompt ID {pid} for item {item.item_id}")
+                self._save_comfyui_prompt_id(item, pid)
 
             # Call regenerate_shot_video with overrides from the queue item
             res = getattr(item, 'resolution', None)
@@ -1117,13 +1262,19 @@ class GenerationService:
         # Also cancel all queued/active items in QueueService
         queue_service = get_queue_service()
         queued_items = queue_service.get_queue(project_id=project_id)
+        running = []  # active items, taken before their status changes
         for item in queued_items:
             if item.status in [QueueItemStatus.QUEUED, QueueItemStatus.ACTIVE]:
+                was_active = item.status == QueueItemStatus.ACTIVE
                 queue_service.mark_cancelled(item.item_id)
-                if item.status == QueueItemStatus.ACTIVE:
+                if was_active:
+                    running.append(item)
                     logger.info(f"Marking active item {item.item_id} as CANCELLED for project {project_id}")
 
         logger.info(f"Marked project {project_id} as cancelled. Future queued items will be skipped.")
+        # Marked first (so their failure path keeps them CANCELLED), now stop
+        # the ComfyUI renders behind them
+        self._interrupt_items(running)
         self._wake_up_processor()
 
     def cancel_single_shot(self, project_id: str, shot_index: int):
@@ -1137,17 +1288,17 @@ class GenerationService:
         # Also cancel queued/active items in QueueService for this shot
         queue_service = get_queue_service()
         queued_items = queue_service.get_queue(project_id=project_id)
+        running = []  # active items, taken before their status changes
         for item in queued_items:
             if item.shot_index == shot_index and item.status in [QueueItemStatus.QUEUED, QueueItemStatus.ACTIVE]:
+                was_active = item.status == QueueItemStatus.ACTIVE
                 queue_service.mark_cancelled(item.item_id)
-                if item.status == QueueItemStatus.ACTIVE:
+                if was_active:
+                    running.append(item)
                     logger.info(f"Marking active item {item.item_id} as CANCELLED for shot {shot_index}")
 
-        # If this is the currently actively generating shot, tell ComfyUI to stop
-        if self.active_shots.get(project_id) == shot_index:
-            from core.comfy_client import interrupt_generation
-            logger.info(f"Shot {shot_index} is currently active. Sending interrupt to ComfyUI.")
-            interrupt_generation()
+        # Stop the ComfyUI renders behind them
+        self._interrupt_items(running)
 
         logger.info(f"Marked shot {shot_index} in project {project_id} as cancelled.")
         self._wake_up_processor()
@@ -1163,18 +1314,22 @@ class GenerationService:
         # Also cancel queued/active items in QueueService for this scene
         queue_service = get_queue_service()
         queued_items = queue_service.get_queue(project_id=project_id)
+        running = []  # active items, taken before their status changes
         for item in queued_items:
             if item.scene_id == scene_id and item.status in [QueueItemStatus.QUEUED, QueueItemStatus.ACTIVE]:
+                was_active = item.status == QueueItemStatus.ACTIVE
                 queue_service.mark_cancelled(item.item_id)
-                if item.status == QueueItemStatus.ACTIVE:
+                if was_active:
+                    running.append(item)
                     logger.info(f"Marking active item {item.item_id} as CANCELLED for scene {scene_id}")
 
-        # If this is the currently actively generating scene, tell ComfyUI to stop
+        # Stop the ComfyUI renders behind them, and this scene's narration
+        # render if it is running right now (scene narration runs outside the
+        # queue and tracks its own prompt)
+        self._interrupt_items(running)
         if self.active_scenes.get(project_id) == scene_id:
-            from core.comfy_client import interrupt_generation
-            logger.info(f"Scene {scene_id} is currently active. Sending interrupt to ComfyUI.")
-            interrupt_generation()
-            
+            self._interrupt_scene_narration(project_id, scene_id)
+
         logger.info(f"Marked scene {scene_id} narration in project {project_id} as cancelled.")
         self._wake_up_processor()
 
@@ -3108,8 +3263,9 @@ class GenerationService:
         if not os.path.exists(video_abs_path):
             raise RuntimeError(f"Video file not found for shot {shot_index}: {video_abs_path}")
 
-        # Upload video to ComfyUI input folder
-        comfy_url = getattr(config, 'COMFY_URL', 'http://127.0.0.1:8188')
+        # Upload video to the ComfyUI server this item was routed to
+        from core.comfy_client import current_url
+        comfy_url = current_url()
         video_filename = os.path.basename(video_abs_path)
         upload_url = f"{comfy_url}/upload/image"
         with open(video_abs_path, 'rb') as f:
@@ -3875,14 +4031,30 @@ class GenerationService:
             # Run generation
             # Note: generate_scene_narration is currently synchronous in the core
             # We'll wrap it in to_thread, but it doesn't support fine-grained progress yet
-            # except for ComfyUI which could be extended. 
+            # except for ComfyUI which could be extended.
             # For now, we'll do 50% and 100% logic.
-            
-            result = await asyncio.to_thread(
-                generate_scene_narration,
-                project_id, scene_id, text, 
-                tts_method, tts_workflow, voice
-            )
+
+            # ComfyUI TTS renders on the GPU. Narration runs outside the queue
+            # processor, so it reserves an audio-capable server itself and
+            # tracks its prompt for cancellation.
+            binding = release = None
+            if (tts_method or getattr(config, 'TTS_METHOD', 'local')) == 'comfyui':
+                server, release = await comfyui_servers.reserve_server(comfyui_servers.ASSET_AUDIO)
+                binding = comfyui_servers.bind(
+                    server, on_prompt=self._track_scene_prompt(project_id, scene_id))
+
+            try:
+                result = await asyncio.to_thread(
+                    generate_scene_narration,
+                    project_id, scene_id, text,
+                    tts_method, tts_workflow, voice
+                )
+            finally:
+                if binding is not None:
+                    comfyui_servers.unbind(binding)
+                if release is not None:
+                    release(server.id)
+                self._scene_comfyui_prompts.pop((project_id, scene_id), None)
             
             if result["status"] == "success":
                 # Update story.json under the project lock with a fresh on-disk read

@@ -14,12 +14,13 @@ import logging
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../.."))
 
 import config
+from core import comfyui_servers
 
 # Set WindowsProactorEventLoopPolicy for Windows to avoid NotImplementedError with Playwright subprocesses
 if sys.platform == 'win32':
     import asyncio
     asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
-from web_ui.backend.api import projects, stories, shots, config_api, queue, editor, assets, logs, agent
+from web_ui.backend.api import projects, stories, shots, config_api, queue, editor, assets, logs, agent, comfyui
 from web_ui.backend.websocket.manager import manager
 
 # Configure logging
@@ -131,6 +132,7 @@ app.include_router(projects.router)
 app.include_router(stories.router)
 app.include_router(shots.router)
 app.include_router(config_api.router)
+app.include_router(comfyui.router)
 app.include_router(queue.router)
 app.include_router(editor.router)
 app.include_router(assets.router)
@@ -159,7 +161,8 @@ async def health():
             "web_ui_enabled": config.WEB_UI_ENABLED,
             "llm_provider": config.LLM_PROVIDER,
             "image_generation_mode": config.IMAGE_GENERATION_MODE,
-            "comfy_url": config.COMFY_URL
+            "comfy_url": config.COMFY_URL,
+            "comfyui_servers": len(comfyui_servers.load_servers())
         }
     }
 

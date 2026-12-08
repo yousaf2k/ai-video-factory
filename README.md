@@ -40,24 +40,18 @@ ELEVENLABS_API_KEY="your_elevenlabs_key"
 
 **Start ComfyUI** (must be running on `http://127.0.0.1:8188`)
 
-### Generate a Video (CLI)
-
-```bash
-python core/main.py --idea "A beautiful sunset over the ocean"
-```
-
 ### Start the Web UI
 
 ```bash
 python web_ui/start.py
 ```
 
-Open your browser to `http://localhost:3000` to access the visual story editor, asset library, and project manager. The backend API runs on `http://127.0.0.1:8000`.
+Open your browser to `http://localhost:3000` and create a project: pick your story and shots directors, enter your idea, and generate. The visual story editor, asset library, generation queue, and project manager all live in the web UI. The backend API runs on `http://127.0.0.1:8000`.
 
 ## Project Structure
 
 ```bash
-ai_video_factory/
+ai-video-factory/
 ├── core/              # Core pipeline logic (story engine, shot planner, comfy client)
 ├── web_ui/            # Web application
 │   ├── backend/       # FastAPI backend (api/, services/, models/) and WebSocket progress
@@ -107,9 +101,7 @@ directors/
 3. **Write the system prompt** using the `{USER_INPUT}` placeholder for the dynamic prompt.
 4. **Leverage Modularity**: You can include base files and contexts using the `{{include:name}}` directive, e.g. `{{include:base_standard}}` (handled by `DirectorLoader`; name has no `.md` extension).
 
-```bash
-python core/main.py --story-director my_special_director
-```
+Your director appears in the Web UI's new-project dialog (Directors page) after a refresh.
 
 ## Advanced Usage
 
@@ -119,20 +111,10 @@ Customize output quality via `config.py` or the Web UI:
 - **Videos**: 720p or 1080p (Wan 2.2, MiniMax H3, LTX-2)
 
 ### Workflow Overrides
-Pick the generation workflow per run without touching `config.py`:
-
-```bash
-python core/main.py --idea "..." --video-workflow minimax_h3_i2v_8s --image-workflow krea2_reference
-```
+Pick the generation workflow per project in the new-project dialog without touching `config.py` (e.g. `minimax_h3_i2v_8s` for video, `krea2_reference` for images).
 
 ### Departure Overrides
 For shots requiring specific motion transitions, use the **Departure Prompt** field in the Web UI to manually guide the AI's motion prediction.
-
-### Batch Processing
-Run multiple ideas from a text file:
-```bash
-python batch_videos.py --file ideas.txt
-```
 
 ---
 

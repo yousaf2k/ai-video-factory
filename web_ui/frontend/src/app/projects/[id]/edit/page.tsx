@@ -1163,9 +1163,9 @@ export default function ProjectEditPage() {
           <div className="mt-8 p-4 bg-muted rounded-lg">
             <h3 className="font-semibold mb-2">Tips for editing shots:</h3>
             <ul className="list-disc list-inside space-y-1 text-sm text-muted-foreground">
-              <li>Click the edit icon to modify image/motion prompts</li>
-              <li>Click the rotation icon to generate an image</li>
-              <li>Click the video icon to generate a video</li>
+              <li>Click the edit icon to modify the shot's prompts</li>
+              <li>The tabs at the top of a card select both the preview and the prompt shown: Image, Video, Motion, Sound FX and Music</li>
+              <li>Each tab shows only its own generate and upload buttons, side by side at the start of the toolbar (Motion shares the video pair)</li>
               <li>Changes are saved immediately</li>
             </ul>
           </div>

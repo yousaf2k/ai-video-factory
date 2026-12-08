@@ -164,6 +164,13 @@ class ProjectManager:
     # Single lock guarding all JSON read-modify-write transactions of one
     # project (shots.json, meta, story.json) so multi-file updates stay atomic.
     PROJECT_LOCK_NAME = ".project_lock"
+    # Per-shot user settings (shots_settings.json): authored in the UI, never
+    # by the LLM, keyed by shot id. Merged onto the shot dicts by _load_shots
+    # and stripped again by _save_shots, so this file stays their only home.
+    SHOT_SETTINGS_FILENAME = "shots_settings.json"
+    # Known settings and their defaults. A stored value equal to its default
+    # is dropped, so the file only lists shots with non-default settings.
+    SHOT_SETTINGS_DEFAULTS = {"shotbookmark": False}
 
     def __init__(self, projects_dir=None):
         if projects_dir is None:
@@ -252,6 +259,119 @@ class ProjectManager:
             modify_func(story)
             json_atomic.atomic_write_json(story_path, story, indent=4)
             return story
+
+    def _shot_settings_path(self, project_id: str) -> str:
+        return os.path.join(self.get_project_dir(project_id), self.SHOT_SETTINGS_FILENAME)
+
+    def _load_shot_settings(self, project_id: str) -> dict:
+        """shots_settings.json as {shot_id: {setting: value}}; {} when missing or corrupt."""
+        data = json_atomic.read_json(self._shot_settings_path(project_id), default={})
+        if not isinstance(data, dict):
+            logger.error(f"Malformed {self.SHOT_SETTINGS_FILENAME} for project: {project_id}")
+            return {}
+        return {shot_id: entry for shot_id, entry in data.items() if isinstance(entry, dict)}
+
+    def _write_shot_settings(self, project_id: str, settings: dict) -> None:
+        """Write shots_settings.json; an empty table removes the file instead."""
+        path = self._shot_settings_path(project_id)
+        if settings:
+            json_atomic.atomic_write_json(path, settings)
+        elif os.path.exists(path):
+            os.remove(path)
+
+    @staticmethod
+    def _drop_orphaned_settings(settings: dict, shots: list) -> None:
+        """Remove entries whose shot is no longer in ``shots`` (in place)."""
+        live_ids = {str(s.get('id')) for s in shots if isinstance(s, dict) and s.get('id')}
+        for shot_id in [sid for sid in settings if sid not in live_ids]:
+            del settings[shot_id]
+
+    @classmethod
+    def _carried_shot_settings(cls, shots: list) -> dict:
+        """Settings table carried by ``shots``: the merged copies _load_shots
+        puts on shot dicts, with default-valued ones dropped."""
+        table = {}
+        for shot in shots:
+            if not isinstance(shot, dict) or not shot.get('id'):
+                continue
+            entry = {field: shot[field] for field, default in cls.SHOT_SETTINGS_DEFAULTS.items()
+                     if field in shot and shot[field] != default}
+            if entry:
+                table[str(shot['id'])] = entry
+        return table
+
+    def _sync_shot_settings(self, project_id: str, shots: list, replace: bool = False) -> None:
+        """
+        Bring shots_settings.json in line with ``shots``. Best effort: this is
+        housekeeping after a shots.json write, so a failure must never fail
+        that write.
+
+        Entries whose shot is gone are dropped. They are not harmless:
+        sequential planners re-issue ids ('shot_001'), so a re-planned shot
+        would inherit its predecessor's settings — and since the id matches,
+        that case needs ``replace``: the table is then rebuilt from the
+        settings the incoming shot dicts carry (see _load_shots), which is
+        what a (re-)planning save wants. Planner output carries none, so a
+        replaced shot starts clean even under a re-issued id, while shots kept
+        from the loaded list (scene re-plan) keep theirs.
+        """
+        path = self._shot_settings_path(project_id)
+        if not replace and not os.path.exists(path):
+            return
+        try:
+            with self.lock_project(project_id):
+                current = self._load_shot_settings(project_id)
+                if replace:
+                    target = self._carried_shot_settings(shots)
+                else:
+                    target = current
+                    self._drop_orphaned_settings(target, shots)
+                if target != current or (not target and os.path.exists(path)):
+                    self._write_shot_settings(project_id, target)
+        except Exception as e:
+            logger.warning(f"Could not sync shot settings for project {project_id}: {e}")
+
+    def update_shot_settings_safely(self, project_id: str, shot_id=None, shot_index=None, settings: dict = None):
+        """
+        Atomically update one shot's user settings in shots_settings.json.
+
+        The shot list and the settings file are re-read inside the lock; the
+        shot is located by id, falling back to its 1-based index. A shot that
+        still has no id gets one (persisted to shots.json) so its settings
+        survive reorders. Only known settings (SHOT_SETTINGS_DEFAULTS) are
+        stored; a value equal to its default is removed, and a table left
+        empty removes the file.
+
+        Returns the shot's settings after the update, or None if the shot was
+        not found.
+        """
+        with self.lock_project(project_id):
+            shots = self._load_shots(project_id)
+            target = self._find_shot(shots, shot_id, shot_index)
+            if target is None:
+                return None
+
+            if not target.get('id'):
+                import uuid
+                target['id'] = str(uuid.uuid4())[:8]
+                self._save_shots(project_id, shots)
+
+            table = self._load_shot_settings(project_id)
+            self._drop_orphaned_settings(table, shots)
+            shot_id = str(target['id'])
+            entry = {f: v for f, v in table.get(shot_id, {}).items() if f in self.SHOT_SETTINGS_DEFAULTS}
+            for field, default in self.SHOT_SETTINGS_DEFAULTS.items():
+                if settings and settings.get(field) is not None:
+                    if settings[field] == default:
+                        entry.pop(field, None)
+                    else:
+                        entry[field] = settings[field]
+            if entry:
+                table[shot_id] = entry
+            else:
+                table.pop(shot_id, None)
+            self._write_shot_settings(project_id, table)
+            return dict(entry)
 
     def sync_character_asset_refs(self, project_id: str) -> int:
         """
@@ -1110,6 +1230,10 @@ class ProjectManager:
         with self.lock_project(project_id):
             json_atomic.atomic_write_json(shots_path, shots_with_status)
 
+            # Full replacement: settings live on with the shots that carry them
+            # (see _sync_shot_settings), not with the ids being replaced
+            self._sync_shot_settings(project_id, shots, replace=True)
+
             meta = self.load_project(project_id)
             if meta:
                 meta['stats']['total_shots'] = len(shots)
@@ -1188,13 +1312,6 @@ class ProjectManager:
         logger.debug(f"Marking step complete: {project_id} - {step_name}")
         def modify_meta(meta):
             meta['steps'][step_name] = True
-        self.update_meta_safely(project_id, modify_meta)
-
-    def mark_project_complete(self, project_id):
-        """Mark the entire project as complete"""
-        def modify_meta(meta):
-            meta['completed'] = True
-            meta['completed_at'] = datetime.now().isoformat()
         self.update_meta_safely(project_id, modify_meta)
 
     def mark_then_image_generated(self, project_id, shot_index, image_path, shot_id=None):
@@ -1332,7 +1449,15 @@ class ProjectManager:
             for field in list_path_fields:
                 if field in shot and shot[field]:
                     shot[field] = [config.resolve_path(p) for p in shot[field]]
-                
+
+        # Overlay the user settings (shots_settings.json), keyed by shot id.
+        # Only known settings are applied, so a hand-added key never reaches a shot.
+        settings = self._load_shot_settings(project_id)
+        for shot in shots:
+            entry = settings.get(str(shot.get('id'))) if shot.get('id') else None
+            if entry:
+                shot.update({k: v for k, v in entry.items() if k in self.SHOT_SETTINGS_DEFAULTS})
+
         return shots
 
     def _save_shots(self, project_id, shots):
@@ -1345,6 +1470,10 @@ class ProjectManager:
                        'meeting_video_path', 'departure_video_path']
         list_path_fields = ['image_paths', 'video_paths']
         for shot in shots:
+            # User settings live only in shots_settings.json (see _load_shots):
+            # a client snapshot may carry the merged copies back, never store them
+            for field in self.SHOT_SETTINGS_DEFAULTS:
+                shot.pop(field, None)
             for field in path_fields:
                 if field in shot:
                     shot[field] = self.relativize_path(shot.get(field))
@@ -1353,6 +1482,7 @@ class ProjectManager:
                     shot[field] = [self.relativize_path(p) for p in shot.get(field, [])]
 
         json_atomic.atomic_write_json(shots_path, shots)
+        self._sync_shot_settings(project_id, shots)
 
     def list_all_projects(self):
         """List all projects with their status"""
@@ -1376,32 +1506,3 @@ class ProjectManager:
 
         projects.sort(key=lambda x: x['timestamp'], reverse=True)
         return projects
-
-    def print_project_summary(self, project_id):
-        """Print a summary of a project"""
-        meta = self.load_project(project_id)
-        if not meta:
-            print(f"Project meta not found for {project_id}")
-            return
-
-        print("\n" + "="*60)
-        print(f"SESSION: {project_id}")
-        print("="*60)
-        print(f"Idea: {meta.get('idea', 'N/A')[:100]}...")
-        print(f"Started: {meta.get('started_at', 'N/A')}")
-        print(f"Status: {'COMPLETE' if meta.get('completed') else 'IN PROGRESS'}")
-        print(f"\nProgress:")
-        print(f"  Total shots: {meta['stats']['total_shots']}")
-        print(f"  Images generated: {meta['stats']['images_generated']}")
-        print(f"  Videos rendered: {meta['stats']['videos_rendered']}")
-        print(f"  Narration: {'[DONE]' if meta.get('steps', {}).get('narration', False) else '[TODO]'}")
-
-        # Load shots from shots.json for details
-        shots = self._load_shots(project_id)
-        if shots:
-            print(f"\nShot Details:")
-            for shot in shots:
-                status = "[DONE]" if shot.get('video_rendered', False) else ("[IMG]" if shot.get('image_generated', False) else "[TODO]")
-                print(f"  {status} Shot {shot['index']}: {shot.get('image_prompt', '')[:50]}...")
-
-        print("="*60 + "\n")

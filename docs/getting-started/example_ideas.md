@@ -5,21 +5,9 @@ This directory contains example video ideas for the AI Video Factory.
 
 ## Usage
 
-1. **Default method** - Save your idea as `input/video_idea.txt`:
-   ```bash
-   # Your idea goes here
-   A futuristic city with flying cars and neon lights at night
-   ```
-
-2. **Custom file method** - Use `--idea-file`:
-   ```bash
-   python core/main.py --idea-file input/ideas/nature_documentary.txt
-   ```
-
-3. **Command line method** - Use `--idea`:
-   ```bash
-   python core/main.py --idea "A dragon flying over medieval castle"
-   ```
+1. Start the web UI (`python web_ui/start.py`) and click **New Project**
+2. Copy one of the example ideas below into the **idea** field
+3. Pick a story director and shots director, then generate
 
 ## Example Ideas
 
@@ -51,18 +39,8 @@ Close-up of a refreshing drink with condensation droplets, ice cubes clinking, a
 - **Add emotion** to guide the AI's creative choices
 - **Keep it concise** - 2-3 sentences is usually enough
 
-## Idea File Format
-
-You can use plain text (.txt) or markdown (.md) files:
-- UTF-8 encoding required
-- Can be single line or multi-line
-- Can include notes or descriptions
-- Only the text content will be used as the idea
-
-Example with structure:
+An idea can be a single sentence or a short structured brief, for example:
 ```
-# My Video Project
-
 Video Idea:
 A serene Japanese garden in autumn, with red maple leaves falling into a koi pond.
 

@@ -45,7 +45,7 @@ from web_ui.backend.models.shot import (
     UpdateShotsRequest, UpdateShotRequest, RegenerateImageRequest,
     RegenerateVideoRequest, BatchRegenerateRequest, ReplanShotsRequest,
     SelectImageRequest, SelectVideoRequest, RemoveWatermarkRequest,
-    RegenerateSoundFXRequest, RegenerateMusicRequest
+    RegenerateSoundFXRequest, RegenerateMusicRequest, UpdateShotSettingsRequest
 )
 from web_ui.backend.services.project_service import ProjectService
 from web_ui.backend.services.generation_service import get_generation_service
@@ -386,6 +386,32 @@ async def update_shot(project_id: str, shot_id_or_index: str, request: UpdateSho
     except Exception as e:
         logger.error(f"Error updating shot: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.put("/{shot_id_or_index}/settings")
+async def update_shot_settings(project_id: str, shot_id_or_index: str, request: UpdateShotSettingsRequest):
+    """Update a single shot's user-defined settings (persisted in shots_settings.json, never in shots.json)"""
+    try:
+        shot, shot_index = await _resolve_shot(project_id, shot_id_or_index)
+        # Located again inside the lock: by id, with the index only as the
+        # fallback for a shot that has none
+        settings = project_service.project_manager.update_shot_settings_safely(
+            project_id,
+            shot_id=str(shot.get('id') or shot_id_or_index),
+            shot_index=shot_index,
+            settings=request.model_dump(exclude_none=True),
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error updating shot settings: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+    if settings is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Shot '{shot_id_or_index}' not found in project {project_id}"
+        )
+    return {"status": "success", "settings": settings}
 
 
 @router.post("/{shot_id_or_index}/remove-watermark")
@@ -743,10 +769,10 @@ async def replan_shots(project_id: str, request: ReplanShotsRequest):
 @router.post("/cancel-generation")
 async def cancel_generation(project_id: str):
     """Cancel all generations"""
-    from core.comfy_client import cancel_all
     from web_ui.backend.websocket.manager import manager
     try:
-        result = cancel_all()
+        # Marks this project's items cancelled and stops their ComfyUI
+        # prompts on whichever server each one was routed to
         generation_service.cancel_project(project_id)
         await manager.broadcast_to_project(project_id, {"type": "cancelled", "project_id": project_id})
         return {"status": "success"}

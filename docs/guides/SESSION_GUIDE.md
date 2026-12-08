@@ -32,28 +32,13 @@ output/projects/project_YYYYMMDD_HHMMSS/
 
 ### Starting a New Video
 
-Just run the pipeline normally:
-
-```bash
-python core/main.py
-```
-
-A new project is automatically created and tracked.
+Create a new project from the web UI (new-project dialog). A new project is automatically created and tracked.
 
 ### Crash Recovery
 
-If the system crashes or stops, just run again:
-
-```bash
-python core/main.py
-```
-
-You'll see:
+If the system crashes or stops, open the project from the **Projects page** in the web UI. Incomplete projects are detected automatically and shown with their progress:
 
 ```
-==================================================================
-INCOMPLETE SESSION FOUND
-==================================================================
 Project ID: project_20250208_002238
 Started: 2025-02-08T00:22:38.123456
 Idea: A documentary about the Indus Valley Civilization...
@@ -69,28 +54,15 @@ Shot Status:
   [IMG]  Shot 3: Detailed CGI recreation...
   [TODO] Shot 4: Close-ups of artifacts...
   ...
-==================================================================
-
-Do you want to continue this project? (y/n):
 ```
 
-- Type `y` to continue from where you left off
-- Type `n` to start a new project
+Continue the project from where it left off, or start a new project instead.
 
 ### Viewing Projects
 
-List all projects:
+Open the **Projects page** in the web UI to list all projects:
 
-```bash
-python projects.py list
 ```
-
-Output:
-```
-================================================================================
-AI FILM STUDIO - SESSIONS
-================================================================================
-
 ✓ COMPLETE | project_20250207_143000
   Idea: A futuristic city at sunset with flying cars...
   Started: 2025-02-07T14:30:00
@@ -100,15 +72,9 @@ AI FILM STUDIO - SESSIONS
   Idea: A documentary about the Indus Valley Civilization...
   Started: 2025-02-08T00:22:38
   Progress: 4/7 images, 2 videos
-
-================================================================================
 ```
 
-View detailed project info:
-
-```bash
-python projects.py view project_20250208_002238
-```
+Click a project to view its detailed info (story, shots, images, videos).
 
 ## Project Files Explained
 
@@ -190,41 +156,38 @@ All shot data with prompts:
 
 ### Scenario 1: System Crashes During Image Generation
 
-1. Run: `python core/main.py`
+1. Generation is running for a 7-shot project
 2. System crashes after generating 3 of 7 images
-3. Run again: `python core/main.py`
-4. Choose to continue project
+3. Reopen the project from the Projects page — it shows 3/7 images done
+4. Continue the project
 5. System generates remaining 4 images
 6. Continues to video rendering
 
 ### Scenario 2: ComfyUI Runs Out of VRAM Mid-Generation
 
-1. Run: `python core/main.py`
-2. ComfyUI stops after 2 videos
-3. Fix VRAM issue (close other apps)
-4. Run again: `python core/main.py`
-5. Continue project - skips completed shots
-6. Renders remaining 5 videos
+1. ComfyUI stops after 2 videos
+2. Fix VRAM issue (close other apps)
+3. Reopen the project and continue - completed shots are skipped
+4. Renders remaining 5 videos
 
 ### Scenario 3: Want to Reuse Prompts from Previous Project
 
-1. View project: `python projects.py view project_XXX`
-2. Copy prompts from `output/projects/project_XXX/shots.json`
+1. Open the project from the Projects page (or `output/projects/project_XXX/shots.json`)
+2. Copy prompts from `shots.json`
 3. Edit as needed
 4. Use in new video or share with others
 
 ### Scenario 4: Starting Fresh
 
-1. Run: `python core/main.py`
-2. When asked to continue, type `n`
-3. New project created with new timestamp
+1. Create a new project from the new-project dialog
+2. A new project is created with a new timestamp
 
 ## Best Practices
 
-1. **Check Projects Regularly**: Use `python projects.py list` to see progress
+1. **Check Projects Regularly**: Open the Projects page in the web UI to see progress
 2. **Backup Important Projects**: Copy entire project directory to safe location
 3. **Review Prompts**: Check `shots.json` to see what prompts were generated
-4. **Monitor Disk Space**: Projects accumulate - clean up old ones periodically
+4. **Monitor Disk Space**: Projects accumulate - clean up old ones periodically (delete from the Projects page)
 
 ## Troubleshooting
 
@@ -250,7 +213,7 @@ All shot data with prompts:
 1. Create project directory structure
 2. Create `shots.json` with your prompts
 3. Place images in `images/` folder
-4. Run pipeline to render videos
+4. Generate videos for the project from the web UI
 
 ### Extract prompts from a project
 
@@ -265,9 +228,8 @@ python -m json.tool my_shots.json | less
 ## Directory Structure
 
 ```
-C:\AI\ai_video_factory\
+<project root>\
 ├── core\
-│   ├── main.py              # Pipeline with project management
 │   └── project_manager.py   # Project tracking module
 ├── output\
 │   └── projects\            # All project data
@@ -280,7 +242,6 @@ C:\AI\ai_video_factory\
 │       │       └── ...
 │       └── project_20250208_002238\
 │           └── ...
-└── projects.py              # Project viewer utility
 ```
 
 ## Summary
@@ -288,7 +249,7 @@ C:\AI\ai_video_factory\
 The project management system ensures:
 
 ✅ **No Lost Work** - Everything is saved in real-time
-✅ **Easy Recovery** - One command to continue
+✅ **Easy Recovery** - Continue a project with one click from the Projects page
 ✅ **Full History** - Track all your generations
 ✅ **Reusable Data** - Export prompts, share projects
 ✅ **Smart Resuming** - Only does what's needed

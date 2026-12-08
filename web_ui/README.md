@@ -195,9 +195,6 @@ WEB_UI_CORS_ORIGINS = [                 # Allowed frontend origins
 
 ## Development Notes
 
-### CLI Remains Functional
-The web UI is fully complementary to the existing CLI. All CLI commands work exactly as before.
-
 ### Wrapper Pattern
 The backend uses a wrapper pattern around existing core modules:
 - `ProjectManager` - All project operations

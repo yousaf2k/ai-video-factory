@@ -10,6 +10,8 @@
 import { useState, useMemo } from "react";
 import { toast } from "sonner";
 import { useConfig, useUpdateConfig } from "@/hooks/useDirectors";
+import { useComfyUIServers } from "@/hooks/useComfyUIServers";
+import { ComfyUIServersManager } from "@/components/config/ComfyUIServersManager";
 import {
   Save,
   RefreshCw,
@@ -69,12 +71,11 @@ const EDITABLE_KEYS = [
   "kimi_api_key", "deepseek_api_key", "elevenlabs_api_key",
   "image_generation_mode", "image_workflow", "video_generation_mode",
   "video_workflow", "soundfx_workflow", "prompt_mode",
-  "comfy_url", "comfy_output_dir", "comfy_input_dir",
   "image_aspect_ratio", "image_resolution", "video_aspect_ratio",
   "video_resolution", "target_video_length", "default_shot_length",
   "generate_narration", "tts_method", "tts_voice", "elevenlabs_model",
   "elevenlabs_stability", "elevenlabs_similarity",
-  "concurrent_comfyui_limit", "concurrent_gemini_limit",
+  "concurrent_gemini_limit",
   "concurrent_geminiweb_limit", "concurrent_default_limit",
   "concurrent_generation_limit", "flow_project_concurrency",
   "video_render_timeout", "image_generation_max_retries",
@@ -94,7 +95,7 @@ const EDITABLE_KEYS = [
 const NUMERIC_KEYS = new Set([
   "llm_max_tokens", "shot_generation_batch_size", "max_parallel_batch_threads",
   "target_video_length", "default_shot_length", "elevenlabs_stability",
-  "elevenlabs_similarity", "concurrent_comfyui_limit", "concurrent_gemini_limit",
+  "elevenlabs_similarity", "concurrent_gemini_limit",
   "concurrent_geminiweb_limit", "concurrent_default_limit",
   "concurrent_generation_limit", "flow_project_concurrency",
   "video_render_timeout", "image_generation_max_retries",
@@ -127,7 +128,6 @@ const DEFAULTS: Record<string, string | number | boolean> = {
   image_generation_mode: "comfyui",
   video_generation_mode: "comfyui",
   prompt_mode: "video",
-  comfy_url: "http://127.0.0.1:8188",
   image_aspect_ratio: "16:9",
   image_resolution: "2048",
   video_aspect_ratio: "16:9",
@@ -140,7 +140,6 @@ const DEFAULTS: Record<string, string | number | boolean> = {
   elevenlabs_model: "eleven_multilingual_v2",
   elevenlabs_stability: 0.5,
   elevenlabs_similarity: 0.75,
-  concurrent_comfyui_limit: 1,
   concurrent_gemini_limit: 2,
   concurrent_geminiweb_limit: 1,
   concurrent_default_limit: 1,
@@ -495,6 +494,9 @@ export default function ConfigPage() {
   const router = useRouter();
   const { data: config, isLoading, error } = useConfig();
   const updateConfigMutation = useUpdateConfig();
+  // ComfyUI servers are managed by their own panel (saved immediately); the
+  // count feeds this form's section summary
+  const { data: comfyServers } = useComfyUIServers();
   const [isLaunchingBrowser, setIsLaunchingBrowser] = useState(false);
   const [openSections, setOpenSections] = useState<Set<string>>(
     () => new Set(["llm", "engines"])
@@ -632,6 +634,10 @@ export default function ConfigPage() {
   // are the API key / base URL fields below it (local providers have no key)
   const selectedProvider = String(cfg.llm_provider || "gemini");
   const selectedProviderUsesApiKey = !["ollama", "lmstudio", "strata"].includes(selectedProvider);
+
+  const comfyCount = comfyServers?.servers.length ?? 0;
+  const comfyEnabled = comfyServers?.servers.filter((s) => s.enabled).length ?? 0;
+  const comfySummary = `${comfyCount} ComfyUI server${comfyCount === 1 ? "" : "s"} · ${comfyEnabled} enabled`;
 
   return (
     <div className="container mx-auto px-4 py-8 max-w-5xl">
@@ -1159,37 +1165,16 @@ export default function ConfigPage() {
           </div>
         </Collapsible>
 
-        {/* ------------------------------------------------------- ComfyUI */}
+        {/* ------------------------------------------- ComfyUI Server Pool */}
         <Collapsible
-          title="ComfyUI"
+          title="ComfyUI Servers"
           icon={<Server className="w-5 h-5 text-muted-foreground" />}
           accentClassName="bg-green-500"
-          summary={String(cfg.comfy_url || "http://127.0.0.1:8188")}
+          summary={comfySummary}
           open={openSections.has("comfyui")}
           onOpenChange={() => toggleSection("comfyui")}
         >
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <TextInput
-              label="ComfyUI URL"
-              value={String(cfg.comfy_url || "http://127.0.0.1:8188")}
-              onChange={(v) => set("comfy_url", v)}
-              placeholder="http://127.0.0.1:8188"
-            />
-            <TextInput
-              label="Output Directory"
-              value={String(cfg.comfy_output_dir ?? "")}
-              onChange={(v) => set("comfy_output_dir", v)}
-              placeholder="E:/ComfyUI/Output"
-              hint="Where ComfyUI saves renders. Empty = auto-detect."
-            />
-            <TextInput
-              label="Input Directory"
-              value={String(cfg.comfy_input_dir ?? "")}
-              onChange={(v) => set("comfy_input_dir", v)}
-              placeholder="C:/ComfyUI/input"
-              hint="Where ComfyUI loads input images. Empty = auto-detect."
-            />
-          </div>
+          <ComfyUIServersManager />
         </Collapsible>
 
         {/* ------------------------------------------------ Narration & Audio */}
@@ -1258,19 +1243,15 @@ export default function ConfigPage() {
           title="Performance & Reliability"
           icon={<Gauge className="w-5 h-5 text-muted-foreground" />}
           accentClassName="bg-orange-500"
-          summary={`${cfg.concurrent_comfyui_limit ?? 1}× ComfyUI · ${cfg.concurrent_geminiweb_limit ?? 1}× browser`}
+          summary={`${cfg.concurrent_gemini_limit ?? 1}× Gemini API · ${cfg.concurrent_geminiweb_limit ?? 1}× browser`}
           open={openSections.has("performance")}
           onOpenChange={() => toggleSection("performance")}
         >
           <SubHeading>Concurrency Limits (per engine)</SubHeading>
+          <p className="text-[10px] text-muted-foreground">
+            ComfyUI concurrency is set per server in the ComfyUI Servers section above.
+          </p>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <NumberInput
-              label="ComfyUI"
-              value={cfg.concurrent_comfyui_limit as number}
-              onChange={(v) => set("concurrent_comfyui_limit", v)}
-              min={1}
-              hint="VRAM heavy — keep at 1."
-            />
             <NumberInput
               label="Gemini API"
               value={cfg.concurrent_gemini_limit as number}

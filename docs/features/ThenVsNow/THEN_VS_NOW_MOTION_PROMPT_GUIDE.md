@@ -566,13 +566,11 @@ Users can manually edit motion prompts in shots.json before generation:
 ## Additional Resources
 
 - **Scene Requirements:** `THEN_VS_NOW_SCENE_REQUIREMENTS.md`
-- **Character Prompts:** `FLFI2V_SELFIE_COMPOSITION.md`
+- **Character Prompts:** `VIEWING_FLFI2V_PROMPTS.md`
 - **Thumbnail Guide:** `THEN_VS_NOW_THUMBNAIL_GUIDE.md`
 - **How to Make Departure Videos:** `HOW_TO_MAKE_DEPARTURE_VIDEOS.md`
 - **Video Generation Logic:** `FLFI2V_VIDEO_GENERATION_LOGIC.md`
-- **Viewing Prompts:** `VIEWING_FLFI2V_PROMPTS.md`
 - **Quick Start:** `THEN_VS_NOW_QUICKSTART.md`
-- **Implementation Plan:** `plans/THEN_VS_NOW_FLFI2V_IMPLEMENTATION.md`
 
 ---
 **Related docs:** [Then Vs Now Quick Start](THEN_VS_NOW_QUICKSTART.md) · [Asset Library](../ASSET_LIBRARY.md) · [Workflow Guide](../../guides/WORKFLOW_GUIDE.md) · [📚 Index](../../DOCS_INDEX.md)

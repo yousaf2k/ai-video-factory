@@ -1,8 +1,7 @@
 """Shared prompt composer for reference-to-video (r2v) and text-to-video (t2v).
 
-Everything applied to the shots director's raw output lives here exactly once and
-is called by both the CLI flow (core/main.py) and the backend video path, so
-the logic never forks:
+Everything applied to the shots director's raw output lives here exactly once
+and is called by the backend video path, so the logic never forks:
 
 - voice-text embedding (D13): every character bound to a text voice must have
   that text appear VERBATIM in the prompt; when the director's prose lost it, a

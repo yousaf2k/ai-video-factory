@@ -5,7 +5,7 @@
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│                    RUN: python core/main.py                     │
+│          WEB UI: Projects page / New Project dialog             │
 └────────────────────────┬────────────────────────────────────────┘
                          │
                          ▼
@@ -20,16 +20,18 @@
             │                         │
             ▼                         ▼
     ┌───────────────┐       ┌─────────────────┐
-    │ Display       │       │ Create New      │
-    │ Project Info  │       │ Project         │
+    │ Show Project  │       │ Create New      │
+    │ with Progress │       │ Project         │
     └───────┬───────┘       └────────┬────────┘
             │                        │
             ▼                        │
     ┌───────────────┐                │
-    │ Ask: Continue?│                │
+    │ User picks:   │                │
+    │ Continue or   │                │
+    │ New Project   │                │
     └───┬───────┬───┘                │
         │       │                    │
-      [Y]     [N]                    │
+   [Continue] [New]                   │
         │       │                    │
         │       └────────────────────┤
         │                            │
@@ -45,24 +47,24 @@
          └────────────┬───────────────┘
                       ▼
          ┌────────────────────────┐
-         │   STEP 2: Story        │
+         │   Story Generation     │
          │   Generate & Save      │
          │   → story.json         │
          └────────────┬───────────┘
                       ▼
          ┌────────────────────────┐
-         │   STEP 3: Scene Graph  │
+         │   Scene Planning       │
          │   Structure scenes     │
          └────────────┬───────────┘
                       ▼
          ┌────────────────────────┐
-         │   STEP 4: Shot Planning│
+         │   Shot Planning        │
          │   Generate & Save      │
          │   → shots.json         │
          └────────────┬───────────┘
                       ▼
          ┌────────────────────────┐
-         │ STEP 4.5: Images       │
+         │   Images               │
          │ For each shot:         │
          │ • Check if exists      │
          │ • Generate if needed   │
@@ -71,7 +73,7 @@
          └────────────┬───────────┘
                       ▼
          ┌────────────────────────┐
-         │   STEP 5: Rendering    │
+         │   Rendering            │
          │ For each shot:         │
          │ • Check if rendered    │
          │ • Submit to ComfyUI    │
@@ -129,9 +131,9 @@ Initial Run:
   Images  [⏳ 3/7 done] ← CRASH
   Videos  [⬜ NOT STARTED]
 
-After Re-run:
-  "INCOMPLETE SESSION FOUND"
-  Continue? [y]
+After Reopening the Project:
+  Project shown as IN PROGRESS (3/7 images)
+  Click "Continue"
 
   Resume:
     Images  [⏳ 3/7 done, 4 remaining]
@@ -149,9 +151,9 @@ Initial Run:
   Images  [✓ 7/7 done]
   Videos  [⏳ 2/7 done] ← CRASH
 
-After Re-run:
-  "INCOMPLETE SESSION FOUND"
-  Continue? [y]
+After Reopening the Project:
+  Project shown as IN PROGRESS (2/7 videos)
+  Click "Continue"
 
   Resume:
     Videos  [⏳ 2/7 done, 5 remaining]
@@ -159,12 +161,11 @@ After Re-run:
     → Submit shots 3-7 to ComfyUI
 ```
 
-### Scenario 3: User Chooses "No" (Start Fresh)
+### Scenario 3: Starting Fresh
 
 ```
-Initial Run:
-  Incomplete project found
-  Continue? [n]
+Incomplete project found on the Projects page
+Choose "New Project" instead
 
   Result:
     → Create NEW project
@@ -189,10 +190,10 @@ Initial Run:
 ├─────────────────────────────────────────────────────────┤
 │                                                         │
 │  story         ✓  Story generated & saved              │
-│  scene_graph  ✓  Scenes structured                     │
-│  shots        ✓  Shot prompts created                  │
-│  images       ✓  All images generated                  │
-│  videos       ✓  All videos rendered                   │
+│  scenes        ✓  Scenes structured                     │
+│  shots         ✓  Shot prompts created                  │
+│  images        ✓  All images generated                  │
+│  videos        ✓  All videos rendered                   │
 │                                                         │
 └─────────────────────────────────────────────────────────┘
 ```
@@ -206,16 +207,13 @@ Initial Run:
 [SKIP]  - Skipped (already exists)
 ```
 
-## Commands Reference
+## Web UI Reference
 
-```bash
-# Main pipeline
-python core/main.py                    # Run with auto-recovery
-
-# Project management
-python projects.py list                # List all projects
-python projects.py view <id>           # View project details
-python projects.py help                # Show help
+```
+# Project management (web UI)
+Projects page                # List all projects with status
+Project page                 # View project details, story, shots, images, videos
+"Continue" button            # Resume an incomplete project
 
 # Direct file access
 cat output/projects/project_X/story.json       # View story
@@ -250,7 +248,7 @@ Shot Breakdown:
 ✅ **Zero Data Loss** - Everything saved immediately
 ✅ **Smart Recovery** - Only do what's needed
 ✅ **Full History** - Track all generations
-✅ **Easy Management** - Simple commands
+✅ **Easy Management** - Everything from the Projects page
 ✅ **Debugging** - Review all data
 ✅ **Reusable** - Export prompts from projects
 

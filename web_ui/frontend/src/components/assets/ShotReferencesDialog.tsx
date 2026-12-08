@@ -125,7 +125,7 @@ export default function ShotReferencesDialog({ projectId, shot, open, onClose, c
 
         <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3 flex flex-col">
           {tab === 'story' && (
-            <StoryRefsTab projectId={projectId} shotId={shotId} attached={attached} scenes={scenes} characters={characters} props={storyProps} />
+            <StoryRefsTab projectId={projectId} shotId={shotId} shot={shot} attached={attached} scenes={scenes} characters={characters} props={storyProps} />
           )}
           {tab === 'project' && (
             <ProjectAssetsTab projectId={projectId} shotId={shotId} shot={shot} attached={attached} />
@@ -403,6 +403,7 @@ function storyRefEntry(projectId: string, title: string, path: string | null | u
 function StoryRefsTab({
   projectId,
   shotId,
+  shot,
   attached,
   scenes,
   characters,
@@ -410,6 +411,7 @@ function StoryRefsTab({
 }: {
   projectId: string;
   shotId: string | number;
+  shot: Shot;
   attached: ResolvedAssetRef[];
   scenes?: Scene[];
   characters?: Character[];
@@ -439,16 +441,21 @@ function StoryRefsTab({
 
   const missingSheets = (characters || []).filter((c) => !projectMediaRef(projectId, c.character_reference_image_path));
 
-  const backgroundEntries = (scenes || [])
-    .map((s, i) => ({
-      sceneId: s.scene_id ?? i,
+  // The shot's own still (generated or uploaded). r2v shots usually have no
+  // per-shot image, but when one exists it can serve as a background
+  // reference like the scene backgrounds.
+  const shotImageEntry = storyRefEntry(projectId, `Shot ${shot.index} image`, shot.image_path);
+  const backgroundEntries = ([
+    ...(shotImageEntry ? [{ key: shotImageEntry.ref, entry: shotImageEntry }] : []),
+    ...(scenes || []).map((s, i) => ({
+      key: `scene-${s.scene_id ?? i}`,
       entry: storyRefEntry(
         projectId,
         `Scene ${(s.scene_id ?? i) + 1} background${s.location ? ` — ${s.location.slice(0, 40)}` : ''}`,
         s.background_image_path
       ),
-    }))
-    .filter((x) => x.entry !== null) as { sceneId: number; entry: ResolvedAssetRef }[];
+    })),
+  ]).filter((x) => x.entry !== null) as { key: string; entry: ResolvedAssetRef }[];
 
   const missingBackgrounds = (scenes || []).filter((s) => !projectMediaRef(projectId, s.background_image_path));
 

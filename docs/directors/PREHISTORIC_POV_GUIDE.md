@@ -67,9 +67,8 @@ The Prehistoric POV (Point of View) directors create immersive first-person dino
 
 ### Generate a POV Story
 
-```bash
-python core/main.py --story-director prehistoric_pov --idea "Time traveler encounters T-Rex in Cretaceous forest"
-```
+Create a project in the web UI with story director **prehistoric_pov** and the idea
+*"Time traveler encounters T-Rex in Cretaceous forest"*, then click **Generate Story**.
 
 **Expected Output**:
 - First-person narration ("I raise my camera...")
@@ -79,10 +78,8 @@ python core/main.py --story-director prehistoric_pov --idea "Time traveler encou
 
 ### Generate POV Images
 
-```bash
-# After story generation, use the POV image director
-python core/main.py --image-director prehistoric_pov --resume [project_id]
-```
+After story generation, generate images with the **prehistoric_pov** shots director
+selected for the project (per-shot or batch from the project page).
 
 **Expected Output**:
 - All image prompts include "hands visible"
@@ -477,11 +474,9 @@ Choose movement appropriate to scene emotion:
 
 ### 1. Generate Story with POV Director
 
-```bash
-python core/main.py \
-  --story-director prehistoric_pov \
-  --idea "Time traveler documents Triceratops herd in Cretaceous forest, encounters danger"
-```
+Create a project in the web UI with story director **prehistoric_pov** and the idea
+*"Time traveler documents Triceratops herd in Cretaceous forest, encounters danger"*, then
+click **Generate Story**.
 
 **Output Check**:
 - Narration uses "I", "my hands", "through the lens"
@@ -491,11 +486,8 @@ python core/main.py \
 
 ### 2. Generate Images with POV Director
 
-```bash
-python core/main.py \
-  --image-director prehistoric_pov \
-  --resume [project_id]
-```
+With the **prehistoric_pov** shots director selected for the project, generate images
+per shot or batch from the project page.
 
 **Output Check**:
 - All prompts include "First person POV"
@@ -505,11 +497,8 @@ python core/main.py \
 
 ### 3. Render Video
 
-```bash
-python core/main.py \
-  --resume [project_id] \
-  --render
-```
+Generate videos for each shot from the shot cards, or queue the whole project from the
+generation panel (progress and ETA on the queue page).
 
 **Result**: Immersive POV documentary with hands visible, diegetic camera work, cinematic quality
 

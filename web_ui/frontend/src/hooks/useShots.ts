@@ -3,7 +3,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/services/api';
-import type { Shot, UpdateShotRequest } from '@/types';
+import type { Shot, UpdateShotRequest, UpdateShotSettingsRequest } from '@/types';
 
 // Hook to get shots
 export function useShots(projectId: string) {
@@ -34,6 +34,39 @@ export function useUpdateShots(projectId: string) {
   return useMutation({
     mutationFn: (shots: Shot[]) => api.updateShots(projectId, shots),
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['shots', projectId] });
+      queryClient.invalidateQueries({ queryKey: ['project', projectId] });
+    },
+  });
+}
+
+// Hook to update a shot's user settings (shots_settings.json, e.g. bookmark)
+// Optimistic: the toggle is rendered from the merged shot field, so the cache
+// is patched at once and rolled back if the request fails
+export function useUpdateShotSettings(projectId: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ shotIdOrIndex, request }: { shotIdOrIndex: string | number; request: UpdateShotSettingsRequest }) =>
+      api.updateShotSettings(projectId, shotIdOrIndex, request),
+    onMutate: async ({ shotIdOrIndex, request }) => {
+      await queryClient.cancelQueries({ queryKey: ['shots', projectId] });
+      const previous = queryClient.getQueryData<Shot[]>(['shots', projectId]);
+      queryClient.setQueryData<Shot[]>(['shots', projectId], (old) =>
+        old?.map((shot) =>
+          (shot.id ? shot.id === shotIdOrIndex : shot.index === shotIdOrIndex)
+            ? { ...shot, ...request }
+            : shot,
+        ),
+      );
+      return { previous };
+    },
+    onError: (_error, _variables, context) => {
+      if (context?.previous) {
+        queryClient.setQueryData(['shots', projectId], context.previous);
+      }
+    },
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['shots', projectId] });
       queryClient.invalidateQueries({ queryKey: ['project', projectId] });
     },

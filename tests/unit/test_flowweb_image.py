@@ -47,7 +47,9 @@ def test_flow_has_queue_engine_limit():
 def test_flow_choice_lists_match_flow_ui():
     assert fsub.FLOW_MODEL_CHOICES == ["Nano Banana Pro", "Nano Banana 2 Lite", "Nano Banana 2.1"]
     assert fsub.FLOW_OUTPUT_CHOICES == ["x1", "x2", "x3", "x4"]
-    assert set(fsub.FLOW_ASPECT_RATIOS) == {"16:9", "4:3", "1:1", "3:4", "9:16"}
+    assert {"16:9", "4:3", "1:1", "3:4", "9:16", "21:9", "3:2", "2:3"}.issubset(
+        set(fsub.FLOW_ASPECT_RATIOS)
+    )
 
 
 # ── Pure helpers ─────────────────────────────────────────────────────────────
@@ -195,6 +197,79 @@ def test_control_text_matches_icon_ligature_prefixes():
     assert not fsub._control_text_matches({'text': 'crop_16_916:9'}, '9:16')
     assert not fsub._control_text_matches({'text': 'crop_9_169:16'}, '16:9')
     assert not fsub._control_text_matches({'text': 'nanobanana2.1x4'}, 'x1')
+
+
+def test_extract_aspect_ratio_and_trigger_detection():
+    assert fsub._extract_aspect_ratio("aspect ratio: 16:9") == "16:9"
+    assert fsub._extract_aspect_ratio("9:16arrow_drop_down") == "9:16"
+    assert fsub._extract_aspect_ratio("21:9 cinematic") == "21:9"
+    assert fsub._extract_aspect_ratio("nano banana 2.1 arrow_drop_down") is None
+
+    controls = [
+        {"text": "imageimage", "aria": "", "haspopup": "", "cls": "mat-button-toggle-button"},
+        {"text": "16:9arrow_drop_down", "aria": "aspect ratio: 16:9", "haspopup": "menu",
+         "cls": "mdc-button mat-mdc-menu-trigger aspect-ratio-menu-trigger"},
+        {"text": "nano banana 2.1 arrow_drop_down", "aria": "select model family", "haspopup": "menu",
+         "cls": "mdc-button mat-mdc-menu-trigger"},
+    ]
+    trig = fsub._find_aspect_ratio_trigger(controls)
+    assert trig is not None
+    assert trig["aria"] == "aspect ratio: 16:9"
+
+    # Legacy inline toggle buttons must not be mistaken for a dropdown trigger
+    legacy = [
+        {"text": "crop_16_916:9", "aria": "", "haspopup": "", "cls": "mat-button-toggle-button"},
+        {"text": "crop_9_169:16", "aria": "", "haspopup": "", "cls": "mat-button-toggle-button"},
+    ]
+    assert fsub._find_aspect_ratio_trigger(legacy) is None
+
+
+def test_select_aspect_ratio_dialog_skips_when_already_selected():
+    page = mock.MagicMock()
+    page.evaluate.return_value = [
+        {"text": "9:16arrow_drop_down", "aria": "aspect ratio: 9:16", "haspopup": "menu",
+         "cls": "aspect-ratio-menu-trigger"},
+    ]
+    with mock.patch.object(fsub, "_real_click_marked") as click:
+        assert fsub._select_aspect_ratio(page, "9:16") is True
+    click.assert_not_called()
+
+
+def test_select_aspect_ratio_dialog_opens_and_picks_option():
+    page = mock.MagicMock()
+    before_controls = [
+        {"text": "16:9arrow_drop_down", "aria": "aspect ratio: 16:9", "haspopup": "menu",
+         "cls": "aspect-ratio-menu-trigger"},
+    ]
+    after_controls = [
+        {"text": "9:16arrow_drop_down", "aria": "aspect ratio: 9:16", "haspopup": "menu",
+         "cls": "aspect-ratio-menu-trigger"},
+    ]
+    page.evaluate.side_effect = [
+        before_controls,  # initial _POPOVER_CONTROLS_JS
+        True,             # _MARK_ASPECT_RATIO_TRIGGER_JS
+        True,             # _MARK_ASPECT_RATIO_MENU_ITEM_JS
+        after_controls,   # verification _POPOVER_CONTROLS_JS
+    ]
+    with mock.patch.object(fsub, "_real_click_marked", return_value=True) as click, \
+         mock.patch("time.sleep"):
+        assert fsub._select_aspect_ratio(page, "9:16") is True
+    assert click.call_count == 2
+    # Menu item JS received the requested ratio
+    assert page.evaluate.call_args_list[2].args == (fsub._MARK_ASPECT_RATIO_MENU_ITEM_JS, "9:16")
+
+
+def test_select_aspect_ratio_legacy_inline_fallback():
+    page = mock.MagicMock()
+    page.evaluate.return_value = [
+        {"text": "crop_16_916:9", "aria": "", "haspopup": "", "cls": "", "pcls": "mat-button-toggle-checked"},
+        {"text": "crop_9_169:16", "aria": "", "haspopup": "", "cls": "", "pcls": ""},
+    ]
+    with mock.patch.object(fsub, "_click_popover_button", return_value=True) as click_btn, \
+         mock.patch("time.sleep"):
+        assert fsub._select_aspect_ratio(page, "9:16") is True
+    click_btn.assert_called_once()
+    assert click_btn.call_args.args[1]["text"] == "crop_9_169:16"
 
 
 # ── _ensure_flow_project on a mocked page ────────────────────────────────────

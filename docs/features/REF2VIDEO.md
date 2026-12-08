@@ -17,22 +17,35 @@ for shot videos, independent of (and combinable with) the existing project types
 | `t2v` | Text to Video | none — prompt only | MiniMax H3 r2v workflow with zero refs, or any no-reference workflow |
 
 The type is a **project-level setting** (`video_generation_type` in project meta), chosen
-in the creation form's "Video Generation" selector (or via `--video-generation-type`) and
-stored on `meta.json`; the existing `ProjectType` values are unchanged. All backend logic
-branches on this field — never on the project-type enum.
+in the new-project dialog's "Video Generation" selector and stored on `meta.json`; the
+existing `ProjectType` values are unchanged. All backend logic branches on this field —
+never on the project-type enum.
 
 ```bash
-# CLI
-python core/main.py --idea "A baker opens his shop at dawn" \
-  --video-generation-type r2v \
-  --video-workflow minimax_h3_r2v
+# Create an r2v project via the REST API (programmatic equivalent)
+curl -X POST http://127.0.0.1:8000/api/projects \
+  -H "Content-Type: application/json" \
+  -d '{
+    "idea": "A baker opens his shop at dawn",
+    "video_generation_type": "r2v"
+  }'
 
 # r2v with the enhanced Singularity prompt format (also the web UI default)
-python core/main.py --idea "A baker opens his shop at dawn" \
-  --video-generation-type r2v --r2v-mode singularity
+curl -X POST http://127.0.0.1:8000/api/projects \
+  -H "Content-Type: application/json" \
+  -d '{
+    "idea": "A baker opens his shop at dawn",
+    "video_generation_type": "r2v",
+    "r2v_mode": "singularity"
+  }'
 
 # t2v: the simplest path — prompt in, video out
-python core/main.py --idea "A storm over the mountains" --video-generation-type t2v
+curl -X POST http://127.0.0.1:8000/api/projects \
+  -H "Content-Type: application/json" \
+  -d '{
+    "idea": "A storm over the mountains",
+    "video_generation_type": "t2v"
+  }'
 ```
 
 ## r2v Prompt Modes (Standard vs Singularity)
@@ -50,9 +63,9 @@ the shots director uses (and which checkpoint family renders by default):
   action chains (preparation → trigger → contact → recovery), five-element camera specs,
   VFX as trigger + form + motion + consequence, physical feedback, observable
   lighting/material behavior, micro-acting, and cross-shot continuity/damage carry-forward.
-- Mode is set at creation (`r2v_mode` on create/update requests; CLI `--r2v-mode`;
-  web UI "Reference Mode" sub-select, defaulting to **Singularity**) and stored on
-  `meta.json`. Projects without the field (pre-Singularity) resolve to `standard`.
+- Mode is set at creation (`r2v_mode` on create/update requests; web UI "Reference Mode"
+  sub-select, defaulting to **Singularity**) and stored on `meta.json`. Projects without
+  the field (pre-Singularity) resolve to `standard`.
 - Changing the mode swaps the sibling r2v base director on replan; rendering then targets
   the matching checkpoint family unless a workflow was chosen explicitly.
 - The Singularity workflows differ from the standard r2v ones **only in the UNET
@@ -80,8 +93,8 @@ Idea → Story → Scene Graph → Shots (r2v director)
   [Ref2VA guide](../guides/Minimax_H3_VIDEO_PROMPT_WRITING_GUIDE_ref_en.md). Prompts are
   capped at 7000 characters (validated + LLM-repaired).
 - **Shots directors**: `base/base_shots_r2v` (r2v standard), `base/base_shots_r2v_singularity`
-  (r2v singularity) and `base/base_shots_t2v` (t2v) — enforced for r2v/t2v projects in both
-  the CLI and the web UI: the unset default, the I2VA `base/base_shots_standard` base, or a
+  (r2v singularity) and `base/base_shots_t2v` (t2v) — enforced for r2v/t2v projects in the
+  web UI: the unset default, the I2VA `base/base_shots_standard` base, or a
   sibling r2v base is swapped for the format-correct one (camera/style/context packs are
   kept); other explicit directors pass through unchanged.
 - **`<Picture N>` convention**: references attach characters-first, then the scene
@@ -143,8 +156,9 @@ Idea → Story → Scene Graph → Shots (r2v director)
 
 ## Regeneration
 
-`python regenerate.py --project <id> --videos` renders r2v/t2v shots without images (the
-CLI image precondition is relaxed for these projects).
+In r2v/t2v projects the image precondition for video generation is relaxed: regenerate any
+shot's video directly from its shot card, or queue videos in batch from the generation
+panel — shots without images render fine.
 
 ## Related docs
 

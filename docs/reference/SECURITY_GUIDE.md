@@ -181,10 +181,7 @@ python core/secrets.py encrypt
 ### Step 3: Test Your Application
 
 ```bash
-# Test that everything still works
-python core/main.py --idea "test"
-
-# Or start web UI
+# Start the web UI and verify everything still works
 python web_ui/start.py
 ```
 

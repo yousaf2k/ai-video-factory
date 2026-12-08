@@ -10,6 +10,7 @@ import os
 import time
 import uuid
 from core.logger_config import get_logger
+from core import comfy_client, comfyui_servers
 from core.comfy_client import http_session
 
 # Get logger for ComfyUI image generation
@@ -36,13 +37,17 @@ def generate_image_comfyui(prompt: str, output_path: str, negative_prompt: str =
         Path to the generated image file, or None if failed
     """
     try:
+        # Every request below goes to the server bound for this generation
+        # (the queue routes items across several ComfyUI servers)
+        base_url = comfy_client.current_url()
+
         # DEEP RESUME CHECK
         if existing_prompt_id:
             logger.info(f"Deep Resume: Attempting to reconnect to ComfyUI prompt '{existing_prompt_id}'")
             try:
                 # Quick check if it's still valid
-                h_resp = http_session.get(f"{config.COMFY_URL}/history/{existing_prompt_id}", timeout=5)
-                q_resp = http_session.get(f"{config.COMFY_URL}/queue", timeout=5)
+                h_resp = http_session.get(f"{base_url}/history/{existing_prompt_id}", timeout=5)
+                q_resp = http_session.get(f"{base_url}/queue", timeout=5)
                 is_valid = False
                 if h_resp.status_code == 200 and existing_prompt_id in h_resp.json():
                     is_valid = True
@@ -203,7 +208,7 @@ def generate_image_comfyui(prompt: str, output_path: str, negative_prompt: str =
         }
 
         response = http_session.post(
-            f"{config.COMFY_URL}/prompt",
+            f"{base_url}/prompt",
             json=payload
         )
 
@@ -223,6 +228,8 @@ def generate_image_comfyui(prompt: str, output_path: str, negative_prompt: str =
                 prompt_id_callback(prompt_id)
             except Exception as e:
                 logger.error(f"Error in prompt_id_callback: {e}")
+        # Let the item being processed learn its prompt (deep resume / cancel)
+        comfyui_servers.report_prompt(prompt_id)
 
         # Wait for completion and get the result
         return _wait_for_image(prompt_id, output_path, progress_callback=progress_callback)
@@ -364,6 +371,8 @@ def _wait_for_image(prompt_id, output_path, timeout=300, progress_callback=None)
     import shutil
     from core.comfy_client import get_output_file_path, get_comfyui_output_directory, wait_for_prompt_completion_with_progress
 
+    base_url = comfy_client.current_url()
+
     if progress_callback:
         wait_result = wait_for_prompt_completion_with_progress(prompt_id, progress_callback=progress_callback, timeout=timeout)
     else:
@@ -378,7 +387,7 @@ def _wait_for_image(prompt_id, output_path, timeout=300, progress_callback=None)
 
     # Get the history to extract outputs
     try:
-        response = http_session.get(f"{config.COMFY_URL}/history/{prompt_id}", timeout=10)
+        response = http_session.get(f"{base_url}/history/{prompt_id}", timeout=10)
         if response.status_code != 200:
             logger.error(f"Failed to get history for prompt {prompt_id}")
             return None
@@ -428,9 +437,9 @@ def _wait_for_image(prompt_id, output_path, timeout=300, progress_callback=None)
         # STEP 2: Fallback to /view API if local retrieval failed
         try:
             if subfolder:
-                url = f"{config.COMFY_URL}/view?filename={image_filename}&subfolder={subfolder}&type=output"
+                url = f"{base_url}/view?filename={image_filename}&subfolder={subfolder}&type=output"
             else:
-                url = f"{config.COMFY_URL}/view?filename={image_filename}&type=output"
+                url = f"{base_url}/view?filename={image_filename}&type=output"
 
             img_response = http_session.get(url, timeout=30)
             if img_response.status_code == 200:

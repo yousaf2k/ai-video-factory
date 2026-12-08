@@ -7,12 +7,14 @@ The AI Video Factory now includes comprehensive logging infrastructure using Pyt
 
 ## Log Files
 
-All log files are stored in the `logs/` directory:
+All log files are stored in the `output/logs/` directory:
 
 - **app.log** - General application logs (INFO level and above)
 - **errors.log** - Error-only logs (ERROR level and above)
-- **api_calls.log** - Gemini API calls (DEBUG level)
+- **api_calls.log** - LLM API calls (DEBUG level)
 - **directors.log** - Director operations (DEBUG level)
+- **llm_io.log** - Full raw wire traffic of every LLM call (final URL, redacted headers, exact JSON body, raw response)
+- **llm_calls.jsonl** - Structured per-call records — the source for the [Logs Page](../features/LOGS_PAGE.md)
 
 ### Log Format
 
@@ -36,18 +38,22 @@ Logging is configured in `config.py`:
 # ==========================================
 # LOGGING CONFIGURATION
 # ==========================================
-LOG_DIR = "logs"
+LOG_DIR = os.path.join(OUTPUT_DIR, "logs")  # output/logs
 CONSOLE_LOG_LEVEL = "INFO"
 FILE_LOG_LEVEL = "DEBUG"
 LOG_MAX_BYTES = 10 * 1024 * 1024  # 10MB
 LOG_BACKUP_COUNT = 5
+
+# Raw LLM wire traffic (llm_io.log / llm_calls.jsonl)
+LOG_LLM_RAW_REQUESTS = True
 ```
 
-- **LOG_DIR**: Directory for log files (default: "logs")
+- **LOG_DIR**: Directory for log files (default: `output/logs`)
 - **CONSOLE_LOG_LEVEL**: Minimum level for console output (DEBUG, INFO, WARNING, ERROR)
 - **FILE_LOG_LEVEL**: Minimum level for file output
 - **LOG_MAX_BYTES**: Maximum size of each log file before rotation (default: 10MB)
 - **LOG_BACKUP_COUNT**: Number of backup files to keep (default: 5)
+- **LOG_LLM_RAW_REQUESTS**: Record the full request/response of every LLM call (default on)
 
 ## Log Rotation
 
@@ -150,12 +156,12 @@ def risky_operation(value):
 ✅ **core/narration_generator.py** - TTS operations logging
 ✅ **core/comfy_client.py** - ComfyUI API interactions logging
 ✅ **core/project_manager.py** - Project state and file operations logging
-✅ **core/main.py** - Pipeline orchestration logging
+✅ **web_ui/backend generation service** - Pipeline orchestration logging
 
 ### What Gets Logged
 
 #### API Calls (api_calls.log)
-- Gemini API requests/responses
+- LLM API requests/responses
 - Execution time for each call
 - Request parameters (truncated to 200 chars)
 - Response preview (truncated to 200 chars)
@@ -184,26 +190,22 @@ def risky_operation(value):
 
 ## Testing
 
-### Test Logging Infrastructure
+### Check Logging Works
+
+1. Start the backend (`python web_ui/start.py --backend-only`)
+2. Check logs were created in `output/logs/`
+3. View the log files — or browse LLM calls on the [Logs Page](../features/LOGS_PAGE.md) at `/log`
 
 ```bash
-# Run logging test
-python core/logger_config.py
-
-# Check logs were created
-ls -la logs/
-
-# View log files
-cat logs/app.log
-cat logs/api_calls.log
-cat logs/directors.log
-cat logs/errors.log
+ls output/logs/
+cat output/logs/app.log
+cat output/logs/llm_calls.jsonl
 ```
 
-### Test with Actual Operations
+### Test with Actual Operations (live LLM required)
 
 ```bash
-# Test story generation (logs to api_calls.log and directors.log)
+# Test story generation (logs to api_calls.log, directors.log and llm_io.log)
 python -c "from core.story_engine import build_story; print(build_story('A cat dancing'))"
 
 # Test director loading (logs to directors.log)
@@ -214,9 +216,8 @@ python -c "from core.director_loader import DirectorLoader; DirectorLoader().lis
 
 ### Logs Not Created
 
-1. Check `LOG_DIR` in config.py exists
-2. Ensure directory is writable
-3. Run: `python core/logger_config.py`
+1. Check `LOG_DIR` in config.py (default `output/logs`) is writable
+2. Start the backend — log files are created on first use
 
 ### Too Much Log Output
 

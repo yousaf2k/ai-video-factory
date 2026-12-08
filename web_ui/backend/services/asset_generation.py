@@ -426,9 +426,18 @@ class AssetGenerationService:
     # ------------------------------------------------------------------
 
     async def _run_audio_task(self, gen: Dict[str, Any]) -> None:
+        from core import comfyui_servers
+
         self.mark_running(gen["id"])
         try:
-            await self._run_audio(gen)
+            # Sound bypasses the queue processor, so it reserves a server
+            # itself (audio-capable, free slot) and binds it for the run
+            server, release = await comfyui_servers.reserve_server(comfyui_servers.ASSET_AUDIO)
+            try:
+                with comfyui_servers.use_server(server):
+                    await self._run_audio(gen)
+            finally:
+                release(server.id)
             self.finalize_success(gen["id"])
         except asyncio.CancelledError:
             self.finalize_cancelled(gen["id"])
@@ -439,11 +448,13 @@ class AssetGenerationService:
 
     async def _run_audio(self, gen: Dict[str, Any]) -> None:
         import requests as http_requests
+        from core import comfyui_servers
         from core.comfy_client import submit, async_wait_for_prompt_completion_with_progress, get_output_file_path
 
         video_path = _require_ref_path(gen["video_ref"], "video")
 
-        comfy_url = getattr(config, "COMFY_URL", "http://127.0.0.1:8188")
+        # The server reserved by _run_audio_task (default server when unbound)
+        comfy_url = comfyui_servers.current_server().url
 
         def _upload() -> str:
             with open(video_path, "rb") as f:

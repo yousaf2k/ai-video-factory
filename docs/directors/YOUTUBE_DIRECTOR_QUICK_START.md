@@ -13,26 +13,21 @@ The YouTube Documentary Director (`youtube_documentary`) creates viral, high-ret
 
 ## Quick Start
 
-### 1. Verify Installation
-```bash
-python core/main.py --list-directors
-```
-
-Look for `youtube_documentary` under STORY directors.
+### 1. Select the Director
+Start the web UI (`python web_ui/start.py`), create a new project, and pick
+**youtube_documentary** from the story director dropdown (it is discovered
+automatically from `directors/story/documentary/`).
 
 ### 2. Generate Your First YouTube Documentary
-```bash
-python core/main.py --story-director youtube_documentary --idea "The mystery of the Bermuda Triangle"
-```
+Enter your idea — *"The mystery of the Bermuda Triangle"* — and click
+**Generate Story**.
 
 ### 3. With Custom Options
-```bash
-# Generate 10 scenes (approximately 10-15 minute video)
-python core/main.py --story-director youtube_documentary --max-shots 10 --idea "Hidden world of deep sea creatures"
+Set the shot count in the new-project dialog to control video length:
 
-# Story only (no media generation)
-python core/main.py --story-director youtube_documentary --max-shots 8 --idea "Your topic" --no-narration --step story
-```
+- **10 scenes** ≈ 10-15 minute video — *"Hidden world of deep sea creatures"*
+- **8 scenes** — *"Your topic"* (story only: generate the story and review it
+  before running images/videos)
 
 ## What You Get
 
@@ -146,13 +141,9 @@ output/projects/{project_id}/story.json
 ## Troubleshooting
 
 ### Director Not Found
-```bash
-# Check if file exists
-ls directors/story/youtube_documentary.md
-
-# Re-run director discovery
-python core/main.py --list-directors
-```
+Check that the director file exists at
+`directors/story/documentary/youtube_documentary.md` and restart the backend —
+directors are re-discovered on startup, and the new-project dialog lists them.
 
 ### LLM Connection Error
 Make sure your LLM backend is running (LM Studio, OpenAI, etc.)
@@ -165,50 +156,42 @@ The director outputs strict JSON. If you get errors:
 
 ## Examples
 
+Enter the idea in the new-project dialog with **youtube_documentary** selected and set the
+shot count:
+
 ### Example 1: Mystery Topic
-```bash
-python core/main.py --story-director youtube_documentary \
-  --max-shots 10 \
-  --idea "The missing crew of the Mary Celeste"
-```
+> The missing crew of the Mary Celeste
+
+**Shot count**: 10
 
 ### Example 2: Science Discovery
-```bash
-python core/main.py --story-director youtube_documentary \
-  --max-shots 8 \
-  --idea "Scientists discover new species in deep ocean trench"
-```
+> Scientists discover new species in deep ocean trench
+
+**Shot count**: 8
 
 ### Example 3: Historical Secret
-```bash
-python core/main.py --story-director youtube_documentary \
-  --max-shots 12 \
-  --idea "The secret library hidden beneath the Vatican"
-```
+> The secret library hidden beneath the Vatican
+
+**Shot count**: 12
 
 ## Advanced Usage
 
 ### Custom Project ID
+Pass a custom `project_id` when creating the project via the REST API:
+
 ```bash
-python core/main.py --story-director youtube_documentary \
-  --idea "Your topic" \
-  --project-id my_custom_project
+curl -X POST http://127.0.0.1:8000/api/projects \
+  -H "Content-Type: application/json" \
+  -d '{
+    "idea": "Your topic",
+    "story_director": "youtube_documentary",
+    "project_id": "my_custom_project"
+  }'
 ```
 
 ### Combine with Other Directors
-```bash
-# Use YouTube story director with artistic image prompts
-python core/main.py \
-  --story-director youtube_documentary \
-  --image-director artistic \
-  --idea "Your topic"
-```
-
-### Resume Previous Project
-```bash
-# The system will prompt to resume if a project exists
-python core/main.py --story-director youtube_documentary
-```
+Pick the story director (**youtube_documentary**) and shots director (e.g.
+**artistic**) independently in the new-project dialog.
 
 ## What Makes It Different?
 
@@ -229,17 +212,15 @@ python core/main.py --story-director youtube_documentary
 ## Next Steps
 
 1. **Try it out**: Generate your first YouTube documentary story
-2. **Review the output**: Check the JSON for YouTube-specific fields
-3. **Customize**: Edit the story if needed before media generation
-4. **Produce**: Run the full pipeline to create images and videos
+2. **Review the output**: Check the story for YouTube-specific fields
+3. **Customize**: Edit the story/scenes in the editor if needed before media generation
+4. **Produce**: Generate images and videos from the project page (batch via the queue)
 5. **Upload**: Use the metadata (titles, descriptions, tags) for YouTube upload
 
 ## Support
 
-For detailed implementation information, see:
-- `YOUTUBE_DIRECTOR_IMPLEMENTATION_SUMMARY.md` - Full technical documentation
-- `directors/story/youtube_documentary.md` - Director prompt and guidelines
-- `validate_youtube_director.py` - Validation script
+For detailed information, see:
+- `directors/story/documentary/youtube_documentary.md` - Director prompt and guidelines
 
 ## Summary
 

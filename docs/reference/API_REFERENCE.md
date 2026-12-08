@@ -36,52 +36,28 @@ story = build_story("A sunset over the ocean")
 print(story['title'])  # "Eternal Horizons"
 ```
 
----
-
-### scene_graph.py
-
-```python
-build_scene_graph(story: dict, director: str = "default") -> list
-```
-
-Creates a visual scene breakdown from the story.
-
-**Parameters:**
-- `story` (dict): Story object from `build_story()`
-- `director` (str): Name of the director template to use
-
-**Returns:**
-- `list`: List of scene objects, each with:
-  - `scene_number` (int): Sequential scene ID
-  - `location` (str): Where the scene takes place
-  - `characters_present` (list): Characters in the scene
-  - `key_visual_elements` (list): Important visual elements
-  - `time_of_day` (str): Lighting conditions
-  - `action_summary` (str): What happens visually
-
-**Example:**
-```python
-from core.scene_graph import build_scene_graph
-
-scenes = build_scene_graph(story)
-for scene in scenes:
-    print(f"Scene {scene['scene_number']}: {scene['location']}")
-```
+The story's `scenes` list is the visual scene breakdown used for shot planning —
+each scene carries `location`, `characters`, `action`, `emotion`, and narration /
+dialogue.
 
 ---
 
 ### shot_planner.py
 
 ```python
-plan_shots(story: dict, scene_graph: list, director: str = "default") -> list
+plan_shots(
+    scene_graph: list,
+    max_shots: int = None,
+    shots_director: str = "default"
+) -> list
 ```
 
 Plans detailed shots with camera movements and prompts.
 
 **Parameters:**
-- `story` (dict): Story object
-- `scene_graph` (list): Scene graph from `build_scene_graph()`
-- `director` (str): Name of the director template to use
+- `scene_graph` (list): Scene list from the story (`story['scenes']`)
+- `max_shots` (int, optional): Maximum number of shots to create
+- `shots_director` (str): Name of the shots director template to use
 
 **Returns:**
 - `list`: List of shot objects, each with:
@@ -96,7 +72,7 @@ Plans detailed shots with camera movements and prompts.
 ```python
 from core.shot_planner import plan_shots
 
-shots = plan_shots(story, scenes)
+shots = plan_shots(story['scenes'])
 for shot in shots:
     print(f"Shot {shot['shot']}: {shot['camera']}")
 ```
@@ -287,24 +263,54 @@ compiled = compile_workflow(
 ### comfy_client.py
 
 ```python
-submit(workflow: dict, filename: str = None) -> str
+submit(workflow: dict, server: ComfyUIServer = None) -> dict
 ```
 
 Submit workflow to ComfyUI for execution.
 
 **Parameters:**
 - `workflow` (dict): ComfyUI workflow in API format
-- `filename` (str, optional): Custom filename for output
+- `server` (ComfyUIServer, optional): Server to submit to — the default is the *current* server (see Server routing below)
 
 **Returns:**
-- `str`: Prompt ID (for tracking)
+- `dict`: ComfyUI's response, with `prompt_id` and `number` (position in its queue)
 
 **Example:**
 ```python
 from core.comfy_client import submit
 
-prompt_id = submit(compiled_workflow, filename="my_video")
+response = submit(compiled_workflow)
+prompt_id = response['prompt_id']
 ```
+
+**Server routing:** every request `comfy_client` makes goes to the *current*
+server — the one bound by `comfyui_servers.use_server()` / `bind()` — and to the
+default server (`COMFY_URL`) when none is bound. `submit`, `cancel_prompt`,
+`cancel_all`, `interrupt_generation`, `clear_queue` and the directory helpers
+also accept an explicit `server`. A submitted prompt id is reported to the
+bound item (`comfyui_servers.report_prompt`), which is what makes targeted
+cancel and resume work. See [comfyui_servers.py](#comfyui_serverspy).
+
+---
+
+```python
+cancel_prompt(prompt_id: str, server: ComfyUIServer = None) -> bool
+```
+
+Stop one prompt without touching the server's other work: removed from the queue while pending, interrupted while running.
+
+**Parameters:**
+- `prompt_id` (str): Prompt ID from `submit()`
+- `server` (ComfyUIServer, optional): Server that holds the prompt — the default is the current server
+
+**Returns:**
+- `bool`: `False` when the server no longer knows the prompt
+
+```python
+cancel_all(server: ComfyUIServer = None) -> bool
+```
+
+Stop everything on one server: interrupt its running prompt and clear its queue. The legacy whole-server cancel.
 
 ---
 
@@ -365,48 +371,46 @@ video_path = get_video_path(prompt_id)
 
 ```python
 class ProjectManager:
-    def __init__(self, base_dir: str = "output/projects")
-    def create_project(self, idea: str) -> str
-    def save_step(self, project_id: str, step: str, data: dict)
-    def load_step(self, project_id: str, step: str) -> dict
-    def update_status(self, project_id: str, status: str)
-    def get_project_info(self, project_id: str) -> dict
-    def list_projects(self) -> list
+    def __init__(self, projects_dir: str = None)
+    def create_project(self, idea: str, project_id: str = None, ...) -> tuple
+    def get_project(self, project_id: str) -> dict
+    def load_project(self, project_id: str) -> dict
+    def save_story(self, project_id: str, story_json: dict)
+    def save_shots(self, project_id: str, shots: list)
+    def get_latest_project(self) -> dict
 ```
 
-Manages project creation, storage, and retrieval.
+Manages project creation, storage, and retrieval (atomic file locking, crash
+recovery, thumbnails, selective regeneration). The web UI's REST API
+(`web_ui/backend/api/projects.py`) wraps these methods — use it as the
+programmatic interface.
 
 **Methods:**
 
-**`create_project(idea: str) -> str`**
-- Creates a new project
-- Returns project ID
+**`create_project(idea: str, ...) -> tuple`**
+- Creates a new project (directors, duration, aspect ratio, video generation type)
+- Returns `(project_id, meta)`
 
-**`save_step(project_id: str, step: str, data: dict)`**
-- Saves step data to project
-- Steps: "story", "scene_graph", "shots", "images", "videos"
+**`save_story(project_id: str, story_json: dict)`**
+- Saves the story document to the project
 
-**`load_step(project_id: str, step: str) -> dict`**
-- Loads step data from project
+**`save_shots(project_id: str, shots: list)`**
+- Saves the shot list to the project
 
-**`update_status(project_id: str, status: str)`**
-- Updates project status
-- Statuses: "in_progress", "completed", "failed"
-
-**`get_project_info(project_id: str) -> dict`**
+**`get_project(project_id: str) -> dict`**
 - Returns complete project information
 
-**`list_projects() -> list`**
-- Lists all projects
+**`get_latest_project() -> dict`**
+- Returns the most recently updated project
 
 **Example:**
 ```python
 from core.project_manager import ProjectManager
 
 sm = ProjectManager()
-project_id = sm.create_project("A sunset over the ocean")
-sm.save_step(project_id, "story", story_data)
-info = sm.get_project_info(project_id)
+project_id, meta = sm.create_project("A sunset over the ocean")
+sm.save_story(project_id, story_data)
+info = sm.get_project(project_id)
 ```
 
 ---
@@ -414,38 +418,44 @@ info = sm.get_project_info(project_id)
 ### narration_generator.py
 
 ```python
-generate_narration(story: dict, shots: list, director: str = "default") -> dict
+generate_narration_script(
+    story_json: dict,
+    shots: list,
+    total_duration: int = None,
+    director_name: str = "default"
+) -> str
 ```
 
-Generate narration script from story and shots.
+Generate the narration script from the story and shots.
 
 **Parameters:**
-- `story` (dict): Story object
+- `story_json` (dict): Story object
 - `shots` (list): List of shot objects
-- `director` (str): Director template to use
+- `total_duration` (int, optional): Target total duration in seconds
+- `director_name` (str): Director template to use
 
 **Returns:**
-- `dict`: Narration object with:
-  - `script` (str): Full narration text
-  - `segments` (list): Per-shot narration segments
+- `str`: Full narration script text
 
 ---
 
 ```python
 generate_narration_audio(
-    narration: dict,
+    script: str,
     output_path: str,
-    method: str = "local",
-    voice: str = None
+    tts_method: str = "local",
+    tts_workflow: str = "default",
+    voice: str = "default"
 ) -> str
 ```
 
 Convert narration script to audio using TTS.
 
 **Parameters:**
-- `narration` (dict): Narration object
+- `script` (str): Narration text
 - `output_path` (str): Path to save audio
-- `method` (str): "local", "comfyui", or "elevenlabs"
+- `tts_method` (str): "local", "comfyui", or "elevenlabs"
+- `tts_workflow` (str): Voice workflow name (comfyui mode)
 - `voice` (str): Voice name or ID
 
 **Returns:**
@@ -453,45 +463,73 @@ Convert narration script to audio using TTS.
 
 ---
 
-### video_regenerator.py
+### comfyui_servers.py
+
+The ComfyUI server pool: which servers exist, what each one may generate, and
+which one an item runs on. The user-facing behaviour is described in the
+[Configuration Guide](../getting-started/CONFIGURATION.md#multiple-comfyui-servers).
 
 ```python
-regenerate_videos(
-    project_id: str,
-    shot_numbers: list = None,
-    failed_only: bool = False
-) -> dict
+load_servers() -> List[ComfyUIServer]        # default server first
+get_server(server_id: str) -> Optional[ComfyUIServer]
+add_server(data: dict) -> ComfyUIServer      # ServerAlreadyExists on a duplicate URL
+update_server(server_id: str, data: dict) -> Tuple[ComfyUIServer, Dict[str, str]]
+delete_server(server_id: str) -> None        # ValueError for the default server
 ```
 
-Regenerate videos for a project.
-
-**Parameters:**
-- `project_id` (str): Project to regenerate
-- `shot_numbers` (list, optional): Specific shots to regenerate
-- `failed_only` (bool): Only regenerate failed videos
-
-**Returns:**
-- `dict`: Regeneration results
-
----
+CRUD for the pool. `data` holds any of `name`, `url`, `output_dir`, `input_dir`,
+`enabled`, `max_concurrent`, `asset_types`. For the default server,
+`update_server` does not store the URL / folders / concurrency: it returns the
+`.env` changes to apply (`COMFY_URL`, …) as its second value.
 
 ```python
-regenerate_images(
-    project_id: str,
-    shot_numbers: list = None,
-    failed_only: bool = False
-) -> dict
+select_server(asset_type: str = None, prefer_id: str = None, force: bool = False) -> Optional[ComfyUIServer]
 ```
 
-Regenerate images for a project.
+Pick the server for the next item: enabled, online, allowed for the asset type
+(`all`, `image`, `video`, `audio`, `background`, `music`) and with a free slot —
+the one with the most free slots, or `prefer_id` when it qualifies. `force`
+ignores a full server (manual start). `wait_reason(asset_type)` explains a
+`None` result.
 
-**Parameters:**
-- `project_id` (str): Project to regenerate
-- `shot_numbers` (list, optional): Specific shots to regenerate
-- `failed_only` (bool): Only regenerate failed images
+```python
+use_server(server: ComfyUIServer, on_prompt=None)   # context manager
+bind(server, on_prompt=None) -> ServerBinding       # ... unbind(binding)
+```
 
-**Returns:**
-- `dict`: Regeneration results
+Make `server` the current one for everything inside, so `comfy_client` and the
+generators reach the right machine without threading a server through every
+call. `on_prompt` is called with the prompt id as soon as one is submitted.
+
+```python
+reserve_server(asset_type: str = None) -> Tuple[ComfyUIServer, Callable]   # async
+```
+
+Hold a slot for a ComfyUI job outside the queue processor (e.g. library sound
+generation); awaits a free server. Call the returned `release(server.id)` when
+the job settles.
+
+```python
+asset_type_for(generation_type: str) -> Optional[str]   # "video" -> "video"
+probe_server(url: str, timeout: float = PROBE_TIMEOUT) -> dict
+server_status() -> List[dict]                           # live probe per server
+```
+
+**REST endpoints** (`web_ui/backend/api/comfyui.py`):
+
+| Method | Path | Description |
+|---|---|---|
+| `GET` | `/api/config/comfyui-servers` | `{servers, default_server_id, asset_types}` |
+| `GET` | `/api/config/comfyui-servers/status` | `{servers}` — every server plus `online`, `error`, `comfyui_version`, `gpus[{name, vram_total, vram_free}]`, `queue_running`, `queue_pending`, `active` (items this app runs there), `capacity` |
+| `POST` | `/api/config/comfyui-servers/test` | `{server_id}` or `{url}` → the same probe fields |
+| `POST` | `/api/config/comfyui-servers` | Add: `{url, name?, max_concurrent?, asset_types?, output_dir?, input_dir?, enabled?}` → `201` server, `409` duplicate URL, `400` invalid |
+| `PUT` | `/api/config/comfyui-servers/{id}` | Partial update with the same fields → server. The default server's URL / folders / concurrency are written to `.env` |
+| `DELETE` | `/api/config/comfyui-servers/{id}` | Remove → `400` for the default server, `404` unknown |
+
+A server object is `{id, name, url, enabled, max_concurrent, asset_types,
+output_dir, input_dir, is_default}`. Queue items carry `comfyui_server_id` and
+`comfyui_prompt_id`, and queue statistics include `comfyui_wait: {count, reason}`
+while items are waiting for a server.
 
 ---
 
@@ -529,70 +567,6 @@ width, height = config.calculate_image_dimensions("16:9", "1280")
 
 ---
 
-## Helper Functions
-
-### Main Pipeline Functions
-
-```python
-def enhance_motion_prompts_with_triggers(shots: list) -> list
-```
-
-Append camera trigger keywords to motion prompts.
-
-**Parameters:**
-- `shots` (list): List of shot objects
-
-**Returns:**
-- `list`: Updated shots with enhanced motion prompts
-
----
-
-```python
-def get_idea(args: argparse.Namespace) -> str
-```
-
-Get video idea from command line or file.
-
-**Parameters:**
-- `args`: Parsed command-line arguments
-
-**Returns:**
-- `str`: Video idea
-
----
-
-## Command-Line Interface
-
-```bash
-python core/main.py [OPTIONS]
-```
-
-**Options:**
-- `--idea TEXT`: Video idea
-- `--project TEXT`: Resume from project
-- `--step N`: Start from step (2-7)
-- `--max-shots N`: Limit number of shots
-- `--shot-length SECONDS`: Video length per shot
-- `--story-director NAME`: Story director template
-- `--image-director NAME`: Image prompt director
-- `--video-director NAME`: Video motion director
-- `--generate-narration`: Enable narration
-- `--tts-method METHOD`: TTS method (local/comfyui/elevenlabs)
-- `--tts-voice VOICE`: TTS voice name
-
-**Example:**
-```bash
-python core/main.py \
-  --idea "A sunset over the ocean" \
-  --max-shots 5 \
-  --shot-length 6 \
-  --video-director cinematic \
-  --generate-narration \
-  --tts-voice en-US-AriaNeural
-```
-
----
-
 ## Error Handling
 
 Most functions return `None` or an error dict on failure:
@@ -618,7 +592,6 @@ from typing import Dict, List, Optional, Union
 
 Shot = Dict[str, Any]
 Story = Dict[str, Any]
-SceneGraph = List[Dict[str, Any]]
 ProjectID = str
 PromptID = str
 ```

@@ -4,7 +4,6 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import {
   Edit3,
-  RotateCw,
   RefreshCw,
   Image,
   Layers,
@@ -31,6 +30,7 @@ import {
   User,
   Package,
   Mountain,
+  type LucideIcon,
 } from "lucide-react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
@@ -71,7 +71,9 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { GenerationDialog } from "./GenerationDialog";
+import { ShotDialogueBox } from "./ShotDialogueBox";
 import { ImageLightbox } from "@/components/ui/ImageLightbox";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 interface ShotCardProps {
   shot: Shot;
@@ -137,6 +139,37 @@ function resolveReferenceName(raw: string, names: string[]): string | null {
     }
   }
   return ties === 1 ? best : null;
+}
+
+type PromptTab = "image" | "video" | "motion" | "soundfx" | "music";
+type MediaView = "image" | "video" | "soundfx" | "music";
+
+// Prompt tab triggers size to their label and share the leftover width, so all
+// five labels fit a narrow card; they only wrap when the card is too narrow to
+// hold them on one line.
+const PROMPT_TAB_TRIGGER_CLASS = "flex-auto whitespace-normal px-1 py-1 text-xs";
+
+// Audio preview filling the media box in the Sound FX / Music views
+function AudioPreview({
+  src,
+  label,
+  icon: Icon,
+  loop = false,
+}: {
+  src: string;
+  label: string;
+  icon: LucideIcon;
+  loop?: boolean;
+}) {
+  return (
+    <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-6">
+      <div className="flex items-center gap-1.5 text-xs text-muted-foreground uppercase font-bold tracking-wider">
+        <Icon className="w-3.5 h-3.5" />
+        {label}
+      </div>
+      <audio key={src} src={src} controls loop={loop} className="w-full max-w-xs" />
+    </div>
+  );
 }
 
 export function ShotCard({
@@ -263,7 +296,10 @@ export function ShotCard({
   });
   const [isEditing, setIsEditing] = useState(false);
   const [editedShot, setEditedShot] = useState(shot);
-  const [viewMode, setViewMode] = useState<"image" | "video" | "soundfx">("image");
+  // The prompt tab selected at the top of the card also selects what the media
+  // box previews; Motion rides on the video preview
+  const [activeTab, setActiveTab] = useState<PromptTab>("image");
+  const viewMode: MediaView = activeTab === "motion" ? "video" : activeTab;
 
   // FLFI2V state management
   const [activeImageMode, setActiveImageMode] = useState<"then" | "now">("now");
@@ -278,10 +314,10 @@ export function ShotCard({
 
   const prevSoundFXGenerated = useRef(shot.soundfx_generated);
 
-  // Auto-switch to soundfx view when sound FX is newly generated or finished
+  // Auto-switch to the Sound FX tab when sound FX is newly generated or finished
   useEffect(() => {
     if (shot.soundfx_generated && !prevSoundFXGenerated.current) {
-      setViewMode("soundfx");
+      setActiveTab("soundfx");
       setCacheBuster(Date.now());
     }
     prevSoundFXGenerated.current = shot.soundfx_generated;
@@ -295,6 +331,14 @@ export function ShotCard({
       setCacheBuster(Date.now());
     }
   }, [shot]);
+
+  // A different clip (mode or variation switched, video regenerated) starts
+  // clean: no hover playback carried over, controls visible
+  useEffect(() => {
+    hoverPlayedRef.current = false;
+    pinnedRef.current = false;
+    setShowControls(true);
+  }, [shot.video_path, shot.is_flfi2v ? activeVideoMode : null]);
 
   // Regeneration modal state
   const [showRegenModal, setShowRegenModal] = useState<
@@ -317,6 +361,19 @@ export function ShotCard({
   const [isVideoUploading, setIsVideoUploading] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [cacheBuster, setCacheBuster] = useState(Date.now());
+  // Set while hover started the preview video: its playback stops at the
+  // mouse-out edge. A click clears it — a clicked clip keeps playing after
+  // the mouse leaves.
+  const hoverPlayedRef = useRef(false);
+  // Set once a click has taken the clip over from hover: from then on the
+  // native controls stay available on mouse-over
+  const pinnedRef = useRef(false);
+  // Whether the clip was playing at pointer-down, to detect a browser that
+  // pauses it as part of the surface click and undo that pause
+  const clickPlayingRef = useRef(false);
+  // The native player controls: hidden while an un-clicked clip plays via
+  // mouse-over, shown again on click and when idle
+  const [showControls, setShowControls] = useState(true);
   const [showGalleryModal, setShowGalleryModal] = useState(false);
   const [referencesOpen, setReferencesOpen] = useState(false);
   const [saveLibOpen, setSaveLibOpen] = useState(false);
@@ -327,6 +384,7 @@ export function ShotCard({
   const [isMotionPromptExpanded, setIsMotionPromptExpanded] = useState(false);
   const [isVideoPromptExpanded, setIsVideoPromptExpanded] = useState(false);
   const [isSoundfxPromptExpanded, setIsSoundfxPromptExpanded] = useState(false);
+  const [isMusicPromptExpanded, setIsMusicPromptExpanded] = useState(false);
 
   const uploadVideo = useUploadShotVideo(projectId);
   const selectVideo = useSelectVideo(projectId);
@@ -367,6 +425,7 @@ export function ShotCard({
       return activePath ? [activePath] : [];
     }
     if (viewMode === "soundfx") return [shot.soundfx_path || ""];
+    if (viewMode === "music") return [shot.music_path || ""];
     return viewMode === "video" ? (shot.video_paths ?? []) : (shot.image_paths ?? []);
   })();
   const fsTotal = fsImages.length;
@@ -397,16 +456,16 @@ export function ShotCard({
     return () => window.removeEventListener("keydown", handler);
   }, [fullscreenVariationIndex, fsNext, fsPrev, closeFullscreen]);
 
-  // Update viewMode when override changes
+  // Switch to the Image / Video tab when the grid's global view override changes
   useEffect(() => {
     if (viewModeOverride) {
-      setViewMode(viewModeOverride);
+      setActiveTab(viewModeOverride);
     }
   }, [viewModeOverride]);
 
   const variationsCount = (() => {
     if (viewMode === "video") return shot.video_paths?.length ?? 0;
-    if (viewMode === "soundfx") return 1;
+    if (viewMode === "soundfx" || viewMode === "music") return 1;
     if (shot.is_flfi2v) {
       return (shot.image_paths ?? []).filter(p => activeImageMode === "then" ? p.includes("_then_") : !p.includes("_then_")).length;
     }
@@ -509,6 +568,7 @@ export function ShotCard({
     )
     : getMediaUrl(shot.video_path);
   const soundfxUrl = getMediaUrl(shot.soundfx_path || null);
+  const musicUrl = getMediaUrl(shot.music_path || null);
 
   // Append cache-busting param so browser fetches the latest file from disk
   const bustCache = (url: string) =>
@@ -521,6 +581,7 @@ export function ShotCard({
     : null;
   const cachedVideoUrl = bustCache(videoUrl);
   const cachedSoundfxUrl = bustCache(soundfxUrl);
+  const cachedMusicUrl = bustCache(musicUrl);
 
   if (isEditing) {
     return (
@@ -554,6 +615,34 @@ export function ShotCard({
         </div>
 
         <div className="space-y-3">
+          {/* Clip duration sits above the prompts */}
+          {!shot.is_flfi2v && (
+            <div>
+              <div className="flex items-center gap-3">
+                <div>
+                  <label className="text-xs text-muted-foreground">
+                    Clip Duration (1-15s)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={15}
+                    step={0.5}
+                    value={editedShot.duration ?? ""}
+                    onChange={(e) =>
+                      setEditedShot({
+                        ...editedShot,
+                        duration: e.target.value === "" ? null : Number(e.target.value),
+                      })
+                    }
+                    placeholder="default"
+                    className="mt-1 w-24 text-sm border rounded-md px-2 py-1.5 bg-background"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* FLFI2V Image Prompts */}
           {shot.is_flfi2v ? (
             <>
@@ -636,31 +725,6 @@ export function ShotCard({
                   }
                   className="mt-1 min-h-[120px]"
                 />
-              </div>
-
-              <div>
-                <div className="flex items-center gap-3">
-                  <div>
-                    <label className="text-xs text-muted-foreground">
-                      Clip Duration (1-15s)
-                    </label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={15}
-                      step={0.5}
-                      value={editedShot.duration ?? ""}
-                      onChange={(e) =>
-                        setEditedShot({
-                          ...editedShot,
-                          duration: e.target.value === "" ? null : Number(e.target.value),
-                        })
-                      }
-                      placeholder="default"
-                      className="mt-1 w-24 text-sm border rounded-md px-2 py-1.5 bg-background"
-                    />
-                  </div>
-                </div>
               </div>
 
               <div>
@@ -792,9 +856,12 @@ export function ShotCard({
         isDragging && "shadow-xl",
       )}
     >
-      {/* Header */}
-      <div className="flex items-center justify-between gap-2 mb-1.5">
-        <div className="flex items-center gap-2 min-w-0">
+      {/* The tabs wrap the card: the tab bar sits below the shot number row, the
+          prompt panels at the bottom. The selected tab also picks what the media
+          box previews (Motion rides on the video preview). */}
+      <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as PromptTab)}>
+        {/* Header */}
+        <div className="flex items-center gap-2 min-w-0 mb-1.5">
           {/* Drag Handle */}
           <button
             {...attributes}
@@ -832,819 +899,932 @@ export function ShotCard({
               {shot.duration}s
             </span>
           )}
-
         </div>
 
-        {/* Media view toggles — rightmost on the info row */}
-        <div className="flex items-center gap-2.5 ml-auto shrink-0">
-            <button
-              onClick={() => setViewMode("image")}
-              className={cn(
-                "flex items-center gap-1 px-2 py-0.5 rounded transition-all hover:scale-105 active:scale-95",
-                viewMode === "image"
-                  ? "bg-purple-500 text-white font-semibold"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-              title={(shot.is_flfi2v ? (shot.then_image_generated || shot.now_image_generated || shot.image_generated) : shot.image_generated)
-                ? "Image Generated - Click to view"
-                : "Image Not Generated - Click to view"}
-            >
-              <Image className="w-3 h-3" />
-              {(shot.is_flfi2v ? (shot.then_image_generated || shot.now_image_generated || shot.image_generated) : shot.image_generated)
-                ? "✓"
-                : "○"}
-            </button>
-            <button
-              onClick={() => setViewMode("video")}
-              className={cn(
-                "flex items-center gap-1 px-2 py-0.5 rounded transition-all hover:scale-105 active:scale-95",
-                viewMode === "video"
-                  ? "bg-purple-500 text-white font-semibold"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-              title={(shot.is_flfi2v ? (shot.meeting_video_rendered || shot.departure_video_rendered || shot.video_rendered) : shot.video_rendered)
-                ? "Video Rendered - Click to view"
-                : "Video Not Rendered - Click to view"}
-            >
-              <Video className="w-3 h-3" />
-              {(shot.is_flfi2v ? (shot.meeting_video_rendered || shot.departure_video_rendered || shot.video_rendered) : shot.video_rendered)
-                ? "✓"
-                : "○"}
-            </button>
+        <TabsList className="mb-3 flex h-auto min-h-8 w-full">
+          <TabsTrigger value="image" className={PROMPT_TAB_TRIGGER_CLASS}>
+            Image
+          </TabsTrigger>
+          <TabsTrigger value="video" className={PROMPT_TAB_TRIGGER_CLASS}>
+            Video
+          </TabsTrigger>
+          <TabsTrigger value="motion" className={PROMPT_TAB_TRIGGER_CLASS}>
+            Motion
+          </TabsTrigger>
+          <TabsTrigger value="soundfx" className={PROMPT_TAB_TRIGGER_CLASS}>
+            Sound FX
+          </TabsTrigger>
+          <TabsTrigger value="music" className={PROMPT_TAB_TRIGGER_CLASS}>
+            Music
+          </TabsTrigger>
+        </TabsList>
 
-            {shot.soundfx_generated && (
-              <button
-                onClick={() => setViewMode("soundfx")}
-                className={cn(
-                  "flex items-center gap-1 px-2 py-0.5 rounded transition-all hover:scale-105 active:scale-95",
-                  viewMode === "soundfx"
-                    ? "bg-purple-500 text-white font-semibold"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-                title="Sound FX Video Rendered - Click to view"
-              >
-                <Volume2 className="w-3 h-3" />
-                "✓"
-              </button>
-            )}
-        </div>
-      </div>
+        {/* Action buttons row — grouped by function: the generate / upload pair
+            for this tab's media first, then actions on the current image or
+            video, then prompt and shot actions */}
+        <div className="flex justify-end mb-1.5">
+          <div className="flex flex-wrap items-center gap-1 bg-muted/30 p-1 rounded-md">
+            {/* Hidden file inputs behind the upload buttons */}
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept={activeTab === "image" ? "image/*" : "video/*"}
+              className="hidden"
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                // Reset so the same file can be re-selected later
+                e.target.value = "";
 
-      {/* Action buttons row */}
-      <div className="flex justify-end mb-1.5">
-        <div className="flex flex-wrap items-center gap-1 bg-muted/30 p-1 rounded-md">
-          {/* Hidden file input for image/video upload */}
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*,video/*"
-            className="hidden"
-            onChange={async (e) => {
-              const file = e.target.files?.[0];
-              if (!file) return;
-              // Reset so the same file can be re-selected later
-              e.target.value = "";
+                // Detect file type
+                const isVideo = file.type.startsWith('video/');
+                const isImage = file.type.startsWith('image/');
 
-              // Detect file type
-              const isVideo = file.type.startsWith('video/');
-              const isImage = file.type.startsWith('image/');
+                // Use ID if available, otherwise index (string or number)
+                const shotIdOrIndex = shot.id || shot.index;
 
-              // Use ID if available, otherwise index (string or number)
-              const shotIdOrIndex = shot.id || shot.index;
-
-              if (isVideo) {
-                setIsVideoUploading(true);
-                try {
-                  // For FLFI2V shots, pass the current variant (meeting/departure)
-                  const variant = shot.is_flfi2v ? activeVideoMode : undefined;
-                  await uploadVideo.mutateAsync({ shotIdOrIndex, file, variant });
-                  setCacheBuster(Date.now());
-                  toast.success("Video uploaded successfully", {
-                    description: `Shot ${shot.index}${shot.is_flfi2v && variant ? ` (${variant.charAt(0).toUpperCase() + variant.slice(1)})` : ""} video has been uploaded.`,
+                if (isVideo) {
+                  setIsVideoUploading(true);
+                  try {
+                    // For FLFI2V shots, pass the current variant (meeting/departure)
+                    const variant = shot.is_flfi2v ? activeVideoMode : undefined;
+                    await uploadVideo.mutateAsync({ shotIdOrIndex, file, variant });
+                    setCacheBuster(Date.now());
+                    toast.success("Video uploaded successfully", {
+                      description: `Shot ${shot.index}${shot.is_flfi2v && variant ? ` (${variant.charAt(0).toUpperCase() + variant.slice(1)})` : ""} video has been uploaded.`,
+                    });
+                  } catch (error) {
+                    console.error("Failed to upload video:", error);
+                    toast.error("Failed to upload video", {
+                      description: "Please try again.",
+                    });
+                  } finally {
+                    setIsVideoUploading(false);
+                  }
+                } else if (isImage) {
+                  setIsUploading(true);
+                  try {
+                    // For FLFI2V shots, pass the current variant (THEN/NOW)
+                    const variant = shot.is_flfi2v ? activeImageMode : undefined;
+                    await uploadImage.mutateAsync({ shotIdOrIndex, file, variant });
+                    setCacheBuster(Date.now());
+                    toast.success("Image uploaded successfully", {
+                      description: `Shot ${shot.index}${shot.is_flfi2v && variant ? ` (${variant.toUpperCase()})` : ""} image has been uploaded.`,
+                    });
+                  } catch (error) {
+                    console.error("Failed to upload image:", error);
+                    toast.error("Failed to upload image", {
+                      description: "Please try again.",
+                    });
+                  } finally {
+                    setIsUploading(false);
+                  }
+                } else {
+                  toast.warning("Unsupported file type", {
+                    description: "Please select an image or video file.",
                   });
-                } catch (error) {
-                  console.error("Failed to upload video:", error);
-                  toast.error("Failed to upload video", {
-                    description: "Please try again.",
-                  });
-                } finally {
-                  setIsVideoUploading(false);
                 }
-              } else if (isImage) {
-                setIsUploading(true);
-                try {
-                  // For FLFI2V shots, pass the current variant (THEN/NOW)
-                  const variant = shot.is_flfi2v ? activeImageMode : undefined;
-                  await uploadImage.mutateAsync({ shotIdOrIndex, file, variant });
-                  setCacheBuster(Date.now());
-                  toast.success("Image uploaded successfully", {
-                    description: `Shot ${shot.index}${shot.is_flfi2v && variant ? ` (${variant.toUpperCase()})` : ""} image has been uploaded.`,
-                  });
-                } catch (error) {
-                  console.error("Failed to upload image:", error);
-                  toast.error("Failed to upload image", {
-                    description: "Please try again.",
-                  });
-                } finally {
-                  setIsUploading(false);
-                }
-              } else {
-                toast.warning("Unsupported file type", {
-                  description: "Please select an image or video file.",
-                });
-              }
-            }}
-          />
-          <button
-            onClick={handleRefresh}
-            disabled={isRefreshing}
-            className="p-1 hover:bg-green-50 text-green-600 rounded disabled:opacity-50"
-            title="Refresh image from disk"
-          >
-            <RefreshCw
-              className={cn("w-4 h-4", isRefreshing && "animate-spin")}
+              }}
             />
-          </button>
-          <button
-            onClick={() => fileInputRef.current?.click()}
-            disabled={isUploading || isVideoUploading}
-            className={cn(
-              "p-1 rounded disabled:opacity-50",
-              viewMode === "image"
-                ? "hover:bg-indigo-50 text-indigo-600"
-                : "hover:bg-purple-50 text-purple-600"
+            <input
+              ref={musicFileInputRef}
+              type="file"
+              accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.flac"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                uploadMusic.mutate({ shotIdOrIndex: shot.id || shot.index, file }, {
+                  onSuccess: () => toast.success(`Music uploaded for Shot ${shot.index}`),
+                  onError: (err: any) => toast.error("Failed to upload music", {
+                    description: err?.response?.data?.detail || err?.message || "Unknown error",
+                  }),
+                });
+                e.target.value = "";
+              }}
+            />
+
+            {/* Generate / upload — only on the tab for that media. Motion shares
+                the video pair: the motion prompt is what generates the clip. */}
+            {activeTab === "image" && (
+              <>
+                <button
+                  onClick={handleGenerateImage}
+                  disabled={generateImage.isPending}
+                  className="p-1 hover:bg-blue-50 text-blue-600 rounded disabled:opacity-50"
+                  title="Generate image"
+                >
+                  <Image className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={isUploading || isVideoUploading}
+                  className="p-1 hover:bg-indigo-50 text-indigo-600 rounded disabled:opacity-50"
+                  title="Upload image from disk"
+                >
+                  {(isUploading || isVideoUploading) ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Upload className="w-4 h-4" />
+                  )}
+                </button>
+              </>
             )}
-            title={viewMode === "image" ? "Upload image from disk" : "Upload video from disk"}
-          >
-            {(isUploading || isVideoUploading) ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : viewMode === "image" ? (
-              <Upload className="w-4 h-4" />
-            ) : (
-              <div className="relative">
-                <Video className="w-4 h-4" />
-                <Plus className="w-2 h-2 absolute -top-1 -right-1" />
-              </div>
+            {(activeTab === "video" || activeTab === "motion") && (
+              <>
+                <button
+                  onClick={handleGenerateVideo}
+                  disabled={generateVideo.isPending}
+                  className="p-1 hover:bg-purple-50 text-purple-600 rounded disabled:opacity-50"
+                  title="Generate video"
+                >
+                  <Video className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={isUploading || isVideoUploading}
+                  className="p-1 hover:bg-purple-50 text-purple-600 rounded disabled:opacity-50"
+                  title="Upload video from disk"
+                >
+                  {(isUploading || isVideoUploading) ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Upload className="w-4 h-4" />
+                  )}
+                </button>
+              </>
             )}
-          </button>
-          {(viewMode === "image" 
-            ? (shot.is_flfi2v ? (shot.then_image_generated || shot.now_image_generated || shot.image_generated) : shot.image_generated)
-            : (shot.is_flfi2v ? (shot.meeting_video_rendered || shot.departure_video_rendered || shot.video_rendered) : shot.video_rendered)
-          ) && (
+            {activeTab === "soundfx" && (
               <button
                 onClick={async () => {
-                  try {
-                    // Use ID if available, otherwise index (string or number)
-                    const shotIdOrIndex = shot.id || shot.index;
-                    // For FLFI2V shots, pass the currently active image variant
-                    const variant = shot.is_flfi2v 
-                      ? (viewMode === "image" ? activeImageMode : activeVideoMode) 
-                      : undefined;
-                    await removeWatermark.mutateAsync({ 
-                      shotIdOrIndex, 
-                      variant,
-                      type: viewMode === "image" ? "image" : "video"
-                    });
-                    // Refresh the cache buster to show the updated media
-                    setCacheBuster(Date.now());
-                    toast.success(`Watermark removal started for ${viewMode}`);
-                  } catch (error: any) {
-                    console.error("Failed to remove watermark:", error);
-                    const errorMessage = error?.response?.data?.detail || error?.message || "Unknown error";
-                    toast.error(`Failed to remove watermark: ${errorMessage}`);
-                  }
+                  setShowRegenModal("soundfx");
                 }}
-                disabled={removeWatermark.isPending}
-                className="p-1 hover:bg-teal-50 text-teal-600 rounded disabled:opacity-50"
-                title={`Remove Gemini Watermark from ${viewMode}${shot.is_flfi2v ? ` (${(viewMode === "image" ? activeImageMode : activeVideoMode).toUpperCase()})` : ''}`}
+                disabled={generateSoundFX.isPending || !(shot.is_flfi2v ? (shot.meeting_video_rendered || shot.departure_video_rendered || shot.video_rendered) : shot.video_rendered)}
+                className="p-1 hover:bg-orange-50 text-orange-600 rounded disabled:opacity-50"
+                title="Generate Sound FX"
               >
-                <Wand2 className={cn("w-4 h-4", removeWatermark.isPending && "animate-pulse")} />
+                <Volume2 className={cn("w-4 h-4", generateSoundFX.isPending && "animate-pulse")} />
               </button>
             )}
-          <button
-            onClick={() => setIsEditing(true)}
-            className="p-1 hover:bg-muted rounded"
-            title="Edit prompts"
-          >
-            <Edit3 className="w-4 h-4" />
-          </button>
-          <button
-            onClick={handleGenerateImage}
-            disabled={generateImage.isPending}
-            className="p-1 hover:bg-blue-50 text-blue-600 rounded disabled:opacity-50"
-            title="Generate image"
-          >
-            <RotateCw className="w-4 h-4" />
-          </button>
-          <button
-            onClick={handleGenerateVideo}
-            disabled={generateVideo.isPending}
-            className="p-1 hover:bg-purple-50 text-purple-600 rounded disabled:opacity-50"
-            title="Generate video"
-          >
-            <Video className="w-4 h-4" />
-          </button>
-          {hasMultipleVariations && (
-            <button
-              onClick={() => setShowGalleryModal(true)}
-              className="p-1 hover:bg-amber-50 text-amber-600 rounded relative"
-              title={`View ${viewMode} variations`}
-            >
-              <Layers className="w-4 h-4" />
-              <span className="absolute -top-1 -right-1 bg-amber-500 text-white text-[9px] font-bold rounded-full w-3.5 h-3.5 flex items-center justify-center">
-                {variationsCount}
-              </span>
-            </button>
-          )}
-          <button
-            onClick={() => setReferencesOpen(true)}
-            className="p-1 hover:bg-sky-50 text-sky-600 rounded relative"
-            title="References"
-          >
-            <Paperclip className="w-4 h-4" />
-            {(shot.reference_asset_ids?.length ?? 0) > 0 && (
-              <span className="absolute -top-1 -right-1 bg-sky-500 text-white text-[9px] font-bold rounded-full w-3.5 h-3.5 flex items-center justify-center">
-                {shot.reference_asset_ids!.length}
-              </span>
-            )}
-          </button>
-          <button
-            onClick={() => {
-              const media = saveToLibraryMedia;
-              if (!media) {
-                toast.info(`No ${viewMode} to save yet`);
-                return;
-              }
-              setSaveLibOpen(true);
-            }}
-            className="p-1 hover:bg-emerald-50 text-emerald-600 rounded"
-            title={`Save active ${viewMode} to Asset Library`}
-          >
-            <FolderInput className="w-4 h-4" />
-          </button>
-          <button
-            onClick={async () => {
-              setShowRegenModal("soundfx");
-            }}
-            disabled={generateSoundFX.isPending || !(shot.is_flfi2v ? (shot.meeting_video_rendered || shot.departure_video_rendered || shot.video_rendered) : shot.video_rendered)}
-            className="p-1 hover:bg-orange-50 text-orange-600 rounded disabled:opacity-50"
-            title="Generate Sound FX"
-          >
-            <Volume2 className={cn("w-4 h-4", generateSoundFX.isPending && "animate-pulse")} />
-          </button>
-          <button
-            onClick={() => setShowRegenModal("music")}
-            disabled={generateMusic.isPending}
-            className={cn("p-1 rounded disabled:opacity-50", shot.music_generated ? "text-fuchsia-600" : "text-fuchsia-500 hover:bg-fuchsia-50")}
-            title={shot.music_generated ? `Regenerate music${shot.music_path ? " (music ready)" : ""}` : "Generate Music"}
-          >
-            <Music2 className={cn("w-4 h-4", generateMusic.isPending && "animate-pulse")} />
-          </button>
-          <button
-            onClick={() => musicFileInputRef.current?.click()}
-            disabled={uploadMusic.isPending}
-            className="p-1 hover:bg-fuchsia-50 text-fuchsia-500 rounded disabled:opacity-50"
-            title="Upload music file"
-          >
-            <Upload className={cn("w-4 h-4", uploadMusic.isPending && "animate-pulse")} />
-          </button>
-          {shot.music_path && (
-            <button
-              onClick={() => {
-                deleteMusic.mutate({ shotIdOrIndex: shot.id || shot.index }, {
-                  onSuccess: () => toast.success(`Music deleted for Shot ${shot.index}`),
-                  onError: () => toast.error("Failed to delete music"),
-                });
-              }}
-              disabled={deleteMusic.isPending}
-              className="p-1 hover:bg-red-50 text-red-500 rounded disabled:opacity-50"
-              title="Delete music"
-            >
-              <Trash2 className="w-4 h-4" />
-            </button>
-          )}
-          <input
-            ref={musicFileInputRef}
-            type="file"
-            accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.flac"
-            className="hidden"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (!file) return;
-              uploadMusic.mutate({ shotIdOrIndex: shot.id || shot.index, file }, {
-                onSuccess: () => toast.success(`Music uploaded for Shot ${shot.index}`),
-                onError: (err: any) => toast.error("Failed to upload music", {
-                  description: err?.response?.data?.detail || err?.message || "Unknown error",
-                }),
-              });
-              e.target.value = "";
-            }}
-          />
-
-          <div className="w-px h-6 bg-border mx-1 my-auto"></div>
-
-          {onInsertBefore && (
-            <button
-              onClick={onInsertBefore}
-              className="p-1 hover:bg-muted rounded"
-              title="Insert a new shot before this one"
-            >
-              <Plus className="w-4 h-4" />
-            </button>
-          )}
-          {onDelete && (
-            <button
-              onClick={onDelete}
-              className="p-1 hover:bg-red-50 text-red-600 rounded"
-              title="Delete this shot entirely"
-            >
-              <Trash2 className="w-4 h-4" />
-            </button>
-          )}
-        </div>
-      </div>
-
-      <hr className="mb-1.5 border-border/80" />
-
-      {/* Status & Metadata */}
-      <div className="flex flex-wrap items-center justify-between gap-y-1.5 mb-3 text-xs">
-        <div className="flex items-center gap-2">
-          {/* Background reference chip — icon only, hover previews in the shot
-              box, click opens fullscreen; full location in the tooltip */}
-          {backgroundRefPath && (
-            <span
-              className="inline-flex items-center text-[10px] bg-sky-500/10 text-sky-600 px-1.5 py-1 rounded font-medium cursor-pointer hover:bg-sky-500/20"
-              title={`Background reference — ${sceneRef?.location || sceneRef?.scene_name || 'scene'} (hover to preview, click to enlarge)`}
-              onClick={(e) => {
-                e.stopPropagation();
-                setRefLightbox({
-                  src: getMediaUrl(backgroundRefPath),
-                  label: `Background reference — ${sceneRef?.location || sceneRef?.scene_name || 'scene'}`,
-                });
-              }}
-              {...previewHandlers(
-                getMediaUrl(backgroundRefPath),
-                `Background reference — ${sceneRef?.location || sceneRef?.scene_name || 'scene'}`
-              )}
-            >
-              <Mountain className="w-3 h-3 shrink-0" />
-            </span>
-          )}
-          {shotCharacters.length > 0 && shotCharacters.map((name) => {
-            const charRef = charRefFor(name);
-            return (
-              <span
-                key={name}
-                className={cn(
-                  "inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded font-medium max-w-[140px]",
-                  charRef
-                    ? "bg-primary/10 text-primary cursor-pointer hover:bg-primary/20"
-                    : "bg-muted text-muted-foreground cursor-default"
-                )}
-                title={charRef ? `${name} — character reference (hover to preview, click to enlarge)` : 'Characters in this shot'}
-                {...(charRef
-                  ? {
-                      ...previewHandlers(getMediaUrl(charRef), `Character reference — ${name}`),
-                      onClick: (e: React.MouseEvent) => {
-                        e.stopPropagation();
-                        setRefLightbox({ src: getMediaUrl(charRef), label: `Character reference — ${name}` });
-                      },
-                    }
-                  : {})}
-              >
-                <User className="w-3 h-3 shrink-0" />
-                <span className="truncate">{name}</span>
-              </span>
-            );
-          })}
-          {/* Prop chips — hover previews in the shot box, click opens fullscreen */}
-          {shotProps.map((name) => {
-            const propRef = propRefFor(name);
-            return (
-              <span
-                key={name}
-                className={cn(
-                  "inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded font-medium max-w-[140px]",
-                  propRef
-                    ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 cursor-pointer hover:bg-amber-500/20"
-                    : "bg-muted text-muted-foreground cursor-default",
-                )}
-                title={propRef ? `${name} — prop reference (hover to preview, click to enlarge)` : 'Props in this shot'}
-                {...(propRef
-                  ? {
-                      ...previewHandlers(getMediaUrl(propRef), `Prop reference — ${name}`),
-                      onClick: (e: React.MouseEvent) => {
-                        e.stopPropagation();
-                        setRefLightbox({ src: getMediaUrl(propRef), label: `Prop reference — ${name}` });
-                      },
-                    }
-                  : {})}
-              >
-                <Package className="w-3 h-3 shrink-0" />
-                <span className="truncate">{name}</span>
-              </span>
-            );
-          })}
-          {/* Attached asset references (library picks & manual attaches) that
-              aren't already covered by the chips above — rendered in the style
-              of their kind: character/prop refs like their chips, scene
-              backgrounds icon-only, everything else with a paperclip */}
-          {extraRefEntries.map((entry) => {
-            const meta = friendlyRefMeta.get(entry.ref);
-            const kind = meta?.kind;
-            const label = meta?.label || entry.title;
-            const url = entry.thumb_url || entry.url;
-            const Icon =
-              kind === "character" ? User :
-              kind === "prop" ? Package :
-              kind === "background" ? Mountain :
-              Paperclip;
-            const style =
-              kind === "character" ? "bg-primary/10 text-primary hover:bg-primary/20" :
-              kind === "prop" ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 hover:bg-amber-500/20" :
-              "bg-sky-500/10 text-sky-600 dark:text-sky-400 hover:bg-sky-500/20";
-            return (
-              <span
-                key={entry.ref}
-                className={cn(
-                  "inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded font-medium max-w-[140px] cursor-pointer",
-                  style
-                )}
-                title={`${label} — attached reference (hover to preview, click to enlarge)`}
-                {...previewHandlers(url, `Attached reference — ${label}`)}
-                onClick={(e: React.MouseEvent) => {
-                  e.stopPropagation();
-                  setRefLightbox({ src: url, label: `Attached reference — ${label}` });
-                }}
-              >
-                <Icon className="w-3 h-3 shrink-0" />
-                {kind !== "background" && (
-                  <span className="truncate">{meta?.name || entry.title}</span>
-                )}
-              </span>
-            );
-          })}
-          {/* FLFI2V Mode Toggle Buttons - Image or Video */}
-          {shot.is_flfi2v && viewMode === "image" && (
-            <div className="flex gap-1 bg-muted/50 p-0.5 rounded-md">
-              <button
-                onClick={() => setActiveImageMode('then')}
-                className={cn(
-                  "px-2 py-0.5 rounded text-[10px] font-semibold transition-all",
-                  activeImageMode === 'then' ? "bg-purple-500 text-white" : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                THEN
-              </button>
-              <button
-                onClick={() => setActiveImageMode('now')}
-                className={cn(
-                  "px-2 py-0.5 rounded text-[10px] font-semibold transition-all",
-                  activeImageMode === 'now' ? "bg-pink-500 text-white" : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                NOW
-              </button>
-            </div>
-          )}
-          {shot.is_flfi2v && viewMode === "video" && (
-            <div className="flex gap-1 bg-muted/50 p-0.5 rounded-md">
-              <button
-                onClick={() => setActiveVideoMode('meeting')}
-                className={cn(
-                  "px-2 py-0.5 rounded text-[10px] font-semibold transition-all",
-                  activeVideoMode === 'meeting' ? "bg-purple-500 text-white" : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                Meeting
-              </button>
-              <button
-                onClick={() => setActiveVideoMode('departure')}
-                className={cn(
-                  "px-2 py-0.5 rounded text-[10px] font-semibold transition-all",
-                  activeVideoMode === 'departure' ? "bg-pink-500 text-white" : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                Departure
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Media Preview */}
-      <div className="mb-3 relative group">
-        <div className={cn(
-          "bg-muted rounded overflow-hidden flex items-center justify-center relative",
-          aspectRatio === "9:16" ? "aspect-[9/16]" : "aspect-video"
-        )}>
-          {isGenerating ? (
-            <div className="absolute bottom-0 left-0 right-0 bg-black/80 backdrop-blur-sm p-2 flex flex-col gap-1 z-10 text-xs text-white rounded-b-lg border-t border-white/10">
-              <div className="flex items-center justify-between font-medium">
-                <div className="flex items-center gap-1.5">
-                  <div className="w-2 h-2 rounded-full bg-primary animate-pulse" />
-                  <span>Generating</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span>{progress !== undefined && progress > 0 ? `${progress}%` : "Initializing..."}</span>
-                  {onCancel && (
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onCancel();
-                      }}
-                      className="p-1 hover:bg-white/10 rounded-full transition-colors text-red-500 hover:text-red-400"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-              </div>
-              <div className="w-full bg-white/10 h-1.5 rounded-full overflow-hidden">
-                <div
-                  className="bg-primary h-full transition-all duration-300 ease-in-out"
-                  style={{ width: `${progress !== undefined ? progress : 0}%` }}
-                />
-              </div>
-            </div>
-          ) : isQueued ? (
-            <div className="absolute bottom-0 left-0 right-0 bg-black/80 backdrop-blur-sm p-2 flex items-center justify-between z-10 text-xs text-white rounded-b-lg border-t border-white/10">
-              <div className="flex items-center gap-1.5 font-medium">
-                <Clock className="w-3.5 h-3.5 text-yellow-500 animate-pulse" />
-                <span>Queued</span>
-              </div>
-              {onCancel && (
+            {activeTab === "music" && (
+              <>
                 <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onCancel();
-                  }}
-                  className="p-1 hover:bg-white/10 rounded-full transition-colors text-red-500 hover:text-red-400"
+                  onClick={() => setShowRegenModal("music")}
+                  disabled={generateMusic.isPending}
+                  className={cn("p-1 rounded disabled:opacity-50", shot.music_generated ? "text-fuchsia-600" : "text-fuchsia-500 hover:bg-fuchsia-50")}
+                  title={shot.music_generated ? `Regenerate music${shot.music_path ? " (music ready)" : ""}` : "Generate Music"}
                 >
-                  <X className="w-3.5 h-3.5" />
+                  <Music2 className={cn("w-4 h-4", generateMusic.isPending && "animate-pulse")} />
                 </button>
-              )}
-            </div>
-          ) : null}
-          {viewMode === "soundfx" && cachedSoundfxUrl ? (
-            <video
-              key="soundfx"
-              src={cachedSoundfxUrl}
-              controls
-              muted={false}
-              loop
-              playsInline
-              className="w-full h-full object-cover"
-            />
-          ) : viewMode === "video" && cachedVideoUrl ? (
-            <video
-              key={shot.is_flfi2v ? activeVideoMode : shot.video_path}
-              src={cachedVideoUrl}
-              poster={cachedImageUrl}
-              controls
-              autoPlay
-              muted
-              loop
-              playsInline
-              className="w-full h-full object-cover"
-            />
-          ) : cachedImageUrl ? (
-            <img
-              key={shot.is_flfi2v ? `${activeImageMode}-${activeVideoMode}` : shot.image_path}
-              src={cachedImageUrl}
-              alt={`Shot ${shot.index}`}
-              className="w-full h-full object-cover cursor-pointer hover:opacity-90 transition-opacity"
-              onClick={() => {
-                // Get the currently displayed image path based on FLFI2V mode
-                const currentImagePath = shot.is_flfi2v
-                  ? (activeImageMode === 'then'
-                    ? shot.then_image_path || shot.now_image_path || shot.image_path
-                    : shot.now_image_path || shot.then_image_path || shot.image_path)
-                  : shot.image_path;
+                <button
+                  onClick={() => musicFileInputRef.current?.click()}
+                  disabled={uploadMusic.isPending}
+                  className="p-1 hover:bg-fuchsia-50 text-fuchsia-500 rounded disabled:opacity-50"
+                  title="Upload music file"
+                >
+                  <Upload className={cn("w-4 h-4", uploadMusic.isPending && "animate-pulse")} />
+                </button>
+                {shot.music_path && (
+                  <button
+                    onClick={() => {
+                      deleteMusic.mutate({ shotIdOrIndex: shot.id || shot.index }, {
+                        onSuccess: () => toast.success(`Music deleted for Shot ${shot.index}`),
+                        onError: () => toast.error("Failed to delete music"),
+                      });
+                    }}
+                    disabled={deleteMusic.isPending}
+                    className="p-1 hover:bg-red-50 text-red-500 rounded disabled:opacity-50"
+                    title="Delete music"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
+              </>
+            )}
 
-                const activeIdx = fsImages.indexOf(currentImagePath ?? "");
-                openFullscreen(activeIdx >= 0 ? activeIdx : 0);
-              }}
-              title="Click to view full screen"
-            />
-          ) : (
-            <span className="text-muted-foreground text-xs">
-              No media available
-            </span>
-          )}
-          {/* Reference hover overlay — a chip is being hovered: show its
-              reference image in place of the shot's own media. Click pins it
-              fullscreen. */}
-          {hoverPreview && (
-            <div className="absolute inset-0 z-20 bg-black/90 flex items-center justify-center animate-in fade-in duration-100">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={hoverPreview.src}
-                alt={hoverPreview.label}
-                title="Click to enlarge"
-                className="max-w-full max-h-full object-contain cursor-zoom-in"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setRefLightbox(hoverPreview);
-                }}
+            {/* Actions on the current image / video */}
+            {(viewMode === "image" || viewMode === "video") && (
+              <>
+                {hasMultipleVariations && (
+                  <button
+                    onClick={() => setShowGalleryModal(true)}
+                    className="p-1 hover:bg-amber-50 text-amber-600 rounded relative"
+                    title={`View ${viewMode} variations`}
+                  >
+                    <Layers className="w-4 h-4" />
+                    <span className="absolute -top-1 -right-1 bg-amber-500 text-white text-[9px] font-bold rounded-full w-3.5 h-3.5 flex items-center justify-center">
+                      {variationsCount}
+                    </span>
+                  </button>
+                )}
+                <button
+                  onClick={() => {
+                    const media = saveToLibraryMedia;
+                    if (!media) {
+                      toast.info(`No ${viewMode} to save yet`);
+                      return;
+                    }
+                    setSaveLibOpen(true);
+                  }}
+                  className="p-1 hover:bg-emerald-50 text-emerald-600 rounded"
+                  title={`Save active ${viewMode} to Asset Library`}
+                >
+                  <FolderInput className="w-4 h-4" />
+                </button>
+                {(viewMode === "image"
+                  ? (shot.is_flfi2v ? (shot.then_image_generated || shot.now_image_generated || shot.image_generated) : shot.image_generated)
+                  : (shot.is_flfi2v ? (shot.meeting_video_rendered || shot.departure_video_rendered || shot.video_rendered) : shot.video_rendered)
+                ) && (
+                    <button
+                      onClick={async () => {
+                        try {
+                          // Use ID if available, otherwise index (string or number)
+                          const shotIdOrIndex = shot.id || shot.index;
+                          // For FLFI2V shots, pass the currently active image variant
+                          const variant = shot.is_flfi2v 
+                            ? (viewMode === "image" ? activeImageMode : activeVideoMode) 
+                            : undefined;
+                          await removeWatermark.mutateAsync({ 
+                            shotIdOrIndex, 
+                            variant,
+                            type: viewMode === "image" ? "image" : "video"
+                          });
+                          // Refresh the cache buster to show the updated media
+                          setCacheBuster(Date.now());
+                          toast.success(`Watermark removal started for ${viewMode}`);
+                        } catch (error: any) {
+                          console.error("Failed to remove watermark:", error);
+                          const errorMessage = error?.response?.data?.detail || error?.message || "Unknown error";
+                          toast.error(`Failed to remove watermark: ${errorMessage}`);
+                        }
+                      }}
+                      disabled={removeWatermark.isPending}
+                      className="p-1 hover:bg-teal-50 text-teal-600 rounded disabled:opacity-50"
+                      title={`Remove Gemini Watermark from ${viewMode}${shot.is_flfi2v ? ` (${(viewMode === "image" ? activeImageMode : activeVideoMode).toUpperCase()})` : ''}`}
+                    >
+                      <Wand2 className={cn("w-4 h-4", removeWatermark.isPending && "animate-pulse")} />
+                    </button>
+                )}
+              </>
+            )}
+            <button
+              onClick={handleRefresh}
+              disabled={isRefreshing}
+              className="p-1 hover:bg-green-50 text-green-600 rounded disabled:opacity-50"
+              title="Refresh image from disk"
+            >
+              <RefreshCw
+                className={cn("w-4 h-4", isRefreshing && "animate-spin")}
               />
-              <div className="absolute bottom-0 left-0 right-0 bg-black/70 text-white text-[10px] px-2 py-1 text-center truncate pointer-events-none">
-                {hoverPreview.label}
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Generated music player */}
-        {shot.music_path && (
-          <div className="flex items-center gap-2 px-2 py-1.5 bg-fuchsia-500/5 border border-fuchsia-500/20 rounded">
-            <Music2 className="w-3.5 h-3.5 text-fuchsia-600 shrink-0" />
-            <audio
-              key={shot.music_path}
-              src={bustCache(getMediaUrl(shot.music_path))}
-              controls
-              className="h-7 w-full"
-            />
-          </div>
-        )}
-      </div>
-
-      {/* Prompts */}
-      <div className="space-y-2 text-sm">
-        {/* Image Prompt Section */}
-        <div className="p-2 bg-muted rounded">
-          <div className="flex items-center justify-between mb-1">
-            <div className="flex items-center gap-1.5">
-              <div className="text-xs text-muted-foreground uppercase font-bold tracking-wider">
-                Image Prompt
-                {shot.is_flfi2v && (
-                  <span className={cn(
-                    "ml-2 text-[9px] px-1.5 py-0.5 rounded font-semibold",
-                    activeImageMode === 'then' ? "bg-purple-500 text-white" : "bg-pink-500 text-white"
-                  )}>
-                    {activeImageMode === 'then' ? 'THEN' : 'NOW'}
-                  </span>
-                )}
-              </div>
-              <button
-                onClick={() => setIsImagePromptExpanded(!isImagePromptExpanded)}
-                className="p-0.5 hover:bg-background rounded text-muted-foreground hover:text-foreground transition-colors"
-                title={isImagePromptExpanded ? "Collapse" : "Expand"}
-              >
-                {isImagePromptExpanded ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
-              </button>
-            </div>
-            <button
-              onClick={() => {
-                const promptToCopy = shot.is_flfi2v
-                  ? (activeImageMode === 'then' ? shot.then_image_prompt : shot.now_image_prompt) || shot.image_prompt
-                  : shot.image_prompt;
-                navigator.clipboard.writeText(promptToCopy || "");
-                setCopiedField("image");
-                setTimeout(() => setCopiedField(null), 1500);
-              }}
-              className="p-0.5 hover:bg-background rounded text-muted-foreground hover:text-foreground transition-colors"
-              title="Copy image prompt"
-            >
-              {copiedField === "image" ? (
-                <ClipboardCheck className="w-3.5 h-3.5 text-green-500" />
-              ) : (
-                <Copy className="w-3.5 h-3.5" />
-              )}
             </button>
-          </div>
-          <div className={cn("text-sm whitespace-pre-wrap break-words", !isImagePromptExpanded && "line-clamp-2")}>
-            {shot.is_flfi2v
-              ? (activeImageMode === 'then' ? (shot.then_image_prompt || shot.image_prompt) : (shot.now_image_prompt || shot.image_prompt))
-              : shot.image_prompt}
-          </div>
-        </div>
 
-        {/* Motion Prompt Section */}
-        <div key={shot.is_flfi2v ? `motion-section-${activeVideoMode}` : 'motion-section'} className="p-2 bg-muted rounded">
-          <div className="flex items-center justify-between mb-1">
-            <div className="flex items-center gap-1.5">
-              <div className="text-xs text-muted-foreground uppercase font-bold tracking-wider">
-                Motion Prompt
-                {shot.is_flfi2v && (
-                  <span className={cn(
-                    "ml-2 text-[9px] px-1.5 py-0.5 rounded font-semibold",
-                    activeVideoMode === 'meeting' ? "bg-purple-500 text-white" : "bg-pink-500 text-white"
-                  )}>
-                    {activeVideoMode === 'meeting' ? 'MEETING' : 'DEPARTURE'}
-                  </span>
-                )}
-              </div>
-              <button
-                onClick={() => setIsMotionPromptExpanded(!isMotionPromptExpanded)}
-                className="p-0.5 hover:bg-background rounded text-muted-foreground hover:text-foreground transition-colors"
-                title={isMotionPromptExpanded ? "Collapse" : "Expand"}
-              >
-                {isMotionPromptExpanded ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
-              </button>
-            </div>
+            <div className="w-px h-6 bg-border mx-1 my-auto"></div>
+
             <button
-              onClick={() => {
-                const promptToCopy = shot.is_flfi2v
-                  ? (activeVideoMode === 'meeting' ? shot.meeting_video_prompt : shot.departure_video_prompt) || shot.motion_prompt
-                  : shot.motion_prompt;
-                navigator.clipboard.writeText(promptToCopy || "");
-                setCopiedField("motion");
-                setTimeout(() => setCopiedField(null), 1500);
-              }}
-              className="p-0.5 hover:bg-background rounded text-muted-foreground hover:text-foreground transition-colors"
-              title="Copy motion prompt"
+              onClick={() => setIsEditing(true)}
+              className="p-1 hover:bg-muted rounded"
+              title="Edit prompts"
             >
-              {copiedField === "motion" ? (
-                <ClipboardCheck className="w-3.5 h-3.5 text-green-500" />
-              ) : (
-                <Copy className="w-3.5 h-3.5" />
-              )}
+              <Edit3 className="w-4 h-4" />
             </button>
-          </div>
-          <div key={shot.is_flfi2v ? `motion-${activeVideoMode}` : 'motion'} className={cn("text-sm whitespace-pre-wrap break-words", !isMotionPromptExpanded && "line-clamp-2")}>
-            {shot.is_flfi2v
-              ? (activeVideoMode === 'meeting' ? (shot.meeting_video_prompt || shot.motion_prompt) : (shot.departure_video_prompt || shot.motion_prompt))
-              : shot.motion_prompt}
-          </div>
-        </div>
-      </div>
-
-      {/* Video Prompt (MiniMax H3) */}
-      {shot.video_prompt && (
-        <div className="p-2 bg-muted rounded mt-2">
-          <div className="flex items-center justify-between mb-1">
-            <div className="flex items-center gap-1.5">
-              <div className="text-xs text-muted-foreground uppercase font-bold tracking-wider">
-                Video Prompt
-              </div>
-              <span className="text-[9px] px-1.5 py-0.5 rounded font-semibold bg-blue-500 text-white">
-                H3
-              </span>
-              {shot.prompt_type && (
-                <span className="text-[9px] px-1.5 py-0.5 rounded font-semibold bg-amber-500 text-white">
-                  {shot.prompt_type === 'video' ? 'ACTIVE' : 'OVERRIDE: MOTION'}
+            <button
+              onClick={() => setReferencesOpen(true)}
+              className="p-1 hover:bg-sky-50 text-sky-600 rounded relative"
+              title="References"
+            >
+              <Paperclip className="w-4 h-4" />
+              {(shot.reference_asset_ids?.length ?? 0) > 0 && (
+                <span className="absolute -top-1 -right-1 bg-sky-500 text-white text-[9px] font-bold rounded-full w-3.5 h-3.5 flex items-center justify-center">
+                  {shot.reference_asset_ids!.length}
                 </span>
               )}
+            </button>
+
+            <div className="w-px h-6 bg-border mx-1 my-auto"></div>
+
+            {onInsertBefore && (
               <button
-                onClick={() => setIsVideoPromptExpanded(!isVideoPromptExpanded)}
-                className="p-0.5 hover:bg-background rounded text-muted-foreground hover:text-foreground transition-colors"
-                title={isVideoPromptExpanded ? "Collapse" : "Expand"}
+                onClick={onInsertBefore}
+                className="p-1 hover:bg-muted rounded"
+                title="Insert a new shot before this one"
               >
-                {isVideoPromptExpanded ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+                <Plus className="w-4 h-4" />
+              </button>
+            )}
+            {onDelete && (
+              <button
+                onClick={onDelete}
+                className="p-1 hover:bg-red-50 text-red-600 rounded"
+                title="Delete this shot entirely"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        <hr className="mb-1.5 border-border/80" />
+
+        {/* Status & Metadata */}
+        <div className="flex flex-wrap items-center justify-between gap-y-1.5 mb-3 text-xs">
+          <div className="flex items-center gap-2">
+            {/* Background reference chip — icon only, hover previews in the shot
+                box, click opens fullscreen; full location in the tooltip */}
+            {backgroundRefPath && (
+              <span
+                className="inline-flex items-center text-[10px] bg-sky-500/10 text-sky-600 px-1.5 py-1 rounded font-medium cursor-pointer hover:bg-sky-500/20"
+                title={`Background reference — ${sceneRef?.location || sceneRef?.scene_name || 'scene'} (hover to preview, click to enlarge)`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setRefLightbox({
+                    src: getMediaUrl(backgroundRefPath),
+                    label: `Background reference — ${sceneRef?.location || sceneRef?.scene_name || 'scene'}`,
+                  });
+                }}
+                {...previewHandlers(
+                  getMediaUrl(backgroundRefPath),
+                  `Background reference — ${sceneRef?.location || sceneRef?.scene_name || 'scene'}`
+                )}
+              >
+                <Mountain className="w-3 h-3 shrink-0" />
+              </span>
+            )}
+            {shotCharacters.length > 0 && shotCharacters.map((name) => {
+              const charRef = charRefFor(name);
+              return (
+                <span
+                  key={name}
+                  className={cn(
+                    "inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded font-medium max-w-[140px]",
+                    charRef
+                      ? "bg-primary/10 text-primary cursor-pointer hover:bg-primary/20"
+                      : "bg-muted text-muted-foreground cursor-default"
+                  )}
+                  title={charRef ? `${name} — character reference (hover to preview, click to enlarge)` : 'Characters in this shot'}
+                  {...(charRef
+                    ? {
+                        ...previewHandlers(getMediaUrl(charRef), `Character reference — ${name}`),
+                        onClick: (e: React.MouseEvent) => {
+                          e.stopPropagation();
+                          setRefLightbox({ src: getMediaUrl(charRef), label: `Character reference — ${name}` });
+                        },
+                      }
+                    : {})}
+                >
+                  <User className="w-3 h-3 shrink-0" />
+                  <span className="truncate">{name}</span>
+                </span>
+              );
+            })}
+            {/* Prop chips — hover previews in the shot box, click opens fullscreen */}
+            {shotProps.map((name) => {
+              const propRef = propRefFor(name);
+              return (
+                <span
+                  key={name}
+                  className={cn(
+                    "inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded font-medium max-w-[140px]",
+                    propRef
+                      ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 cursor-pointer hover:bg-amber-500/20"
+                      : "bg-muted text-muted-foreground cursor-default",
+                  )}
+                  title={propRef ? `${name} — prop reference (hover to preview, click to enlarge)` : 'Props in this shot'}
+                  {...(propRef
+                    ? {
+                        ...previewHandlers(getMediaUrl(propRef), `Prop reference — ${name}`),
+                        onClick: (e: React.MouseEvent) => {
+                          e.stopPropagation();
+                          setRefLightbox({ src: getMediaUrl(propRef), label: `Prop reference — ${name}` });
+                        },
+                      }
+                    : {})}
+                >
+                  <Package className="w-3 h-3 shrink-0" />
+                  <span className="truncate">{name}</span>
+                </span>
+              );
+            })}
+            {/* Attached asset references (library picks & manual attaches) that
+                aren't already covered by the chips above — rendered in the style
+                of their kind: character/prop refs like their chips, scene
+                backgrounds icon-only, everything else with a paperclip */}
+            {extraRefEntries.map((entry) => {
+              const meta = friendlyRefMeta.get(entry.ref);
+              const kind = meta?.kind;
+              const label = meta?.label || entry.title;
+              const url = entry.thumb_url || entry.url;
+              const Icon =
+                kind === "character" ? User :
+                kind === "prop" ? Package :
+                kind === "background" ? Mountain :
+                Paperclip;
+              const style =
+                kind === "character" ? "bg-primary/10 text-primary hover:bg-primary/20" :
+                kind === "prop" ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 hover:bg-amber-500/20" :
+                "bg-sky-500/10 text-sky-600 dark:text-sky-400 hover:bg-sky-500/20";
+              return (
+                <span
+                  key={entry.ref}
+                  className={cn(
+                    "inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded font-medium max-w-[140px] cursor-pointer",
+                    style
+                  )}
+                  title={`${label} — attached reference (hover to preview, click to enlarge)`}
+                  {...previewHandlers(url, `Attached reference — ${label}`)}
+                  onClick={(e: React.MouseEvent) => {
+                    e.stopPropagation();
+                    setRefLightbox({ src: url, label: `Attached reference — ${label}` });
+                  }}
+                >
+                  <Icon className="w-3 h-3 shrink-0" />
+                  {kind !== "background" && (
+                    <span className="truncate">{meta?.name || entry.title}</span>
+                  )}
+                </span>
+              );
+            })}
+            {/* FLFI2V Mode Toggle Buttons - Image or Video */}
+            {shot.is_flfi2v && viewMode === "image" && (
+              <div className="flex gap-1 bg-muted/50 p-0.5 rounded-md">
+                <button
+                  onClick={() => setActiveImageMode('then')}
+                  className={cn(
+                    "px-2 py-0.5 rounded text-[10px] font-semibold transition-all",
+                    activeImageMode === 'then' ? "bg-purple-500 text-white" : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  THEN
+                </button>
+                <button
+                  onClick={() => setActiveImageMode('now')}
+                  className={cn(
+                    "px-2 py-0.5 rounded text-[10px] font-semibold transition-all",
+                    activeImageMode === 'now' ? "bg-pink-500 text-white" : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  NOW
+                </button>
+              </div>
+            )}
+            {shot.is_flfi2v && viewMode === "video" && (
+              <div className="flex gap-1 bg-muted/50 p-0.5 rounded-md">
+                <button
+                  onClick={() => setActiveVideoMode('meeting')}
+                  className={cn(
+                    "px-2 py-0.5 rounded text-[10px] font-semibold transition-all",
+                    activeVideoMode === 'meeting' ? "bg-purple-500 text-white" : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  Meeting
+                </button>
+                <button
+                  onClick={() => setActiveVideoMode('departure')}
+                  className={cn(
+                    "px-2 py-0.5 rounded text-[10px] font-semibold transition-all",
+                    activeVideoMode === 'departure' ? "bg-pink-500 text-white" : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  Departure
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Media Preview */}
+        <div className="mb-3 relative group">
+          <div className={cn(
+            "bg-muted rounded overflow-hidden flex items-center justify-center relative",
+            aspectRatio === "9:16" ? "aspect-[9/16]" : "aspect-video"
+          )}>
+            {isGenerating ? (
+              <div className="absolute bottom-0 left-0 right-0 bg-black/80 backdrop-blur-sm p-2 flex flex-col gap-1 z-10 text-xs text-white rounded-b-lg border-t border-white/10">
+                <div className="flex items-center justify-between font-medium">
+                  <div className="flex items-center gap-1.5">
+                    <div className="w-2 h-2 rounded-full bg-primary animate-pulse" />
+                    <span>Generating</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span>{progress !== undefined && progress > 0 ? `${progress}%` : "Initializing..."}</span>
+                    {onCancel && (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onCancel();
+                        }}
+                        className="p-1 hover:bg-white/10 rounded-full transition-colors text-red-500 hover:text-red-400"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="w-full bg-white/10 h-1.5 rounded-full overflow-hidden">
+                  <div
+                    className="bg-primary h-full transition-all duration-300 ease-in-out"
+                    style={{ width: `${progress !== undefined ? progress : 0}%` }}
+                  />
+                </div>
+              </div>
+            ) : isQueued ? (
+              <div className="absolute bottom-0 left-0 right-0 bg-black/80 backdrop-blur-sm p-2 flex items-center justify-between z-10 text-xs text-white rounded-b-lg border-t border-white/10">
+                <div className="flex items-center gap-1.5 font-medium">
+                  <Clock className="w-3.5 h-3.5 text-yellow-500 animate-pulse" />
+                  <span>Queued</span>
+                </div>
+                {onCancel && (
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onCancel();
+                    }}
+                    className="p-1 hover:bg-white/10 rounded-full transition-colors text-red-500 hover:text-red-400"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            ) : null}
+            {viewMode === "soundfx" ? (
+              cachedSoundfxUrl ? (
+                <AudioPreview src={cachedSoundfxUrl} label="Sound FX" icon={Volume2} loop />
+              ) : (
+                <span className="text-muted-foreground text-xs">
+                  No sound FX generated
+                </span>
+              )
+            ) : viewMode === "music" ? (
+              cachedMusicUrl ? (
+                <AudioPreview src={cachedMusicUrl} label="Shot music" icon={Music2} />
+              ) : (
+                <span className="text-muted-foreground text-xs">
+                  No music generated
+                </span>
+              )
+            ) : viewMode === "video" && cachedVideoUrl ? (
+              <video
+                key={shot.is_flfi2v ? activeVideoMode : shot.video_path}
+                src={cachedVideoUrl}
+                poster={cachedImageUrl}
+                controls={showControls}
+                muted
+                loop
+                playsInline
+                className="w-full h-full object-cover"
+                onMouseEnter={(e) => {
+                  const video = e.currentTarget;
+                  // Only a paused clip plays on hover; one already playing
+                  // (user-started) is left alone. Until the clip is clicked,
+                  // hover playback runs without the native controls.
+                  if (video.paused) {
+                    hoverPlayedRef.current = true;
+                    if (!pinnedRef.current) setShowControls(false);
+                    video.play().catch(() => {
+                      hoverPlayedRef.current = false;
+                      setShowControls(true);
+                    });
+                  }
+                }}
+                onMouseLeave={(e) => {
+                  const video = e.currentTarget;
+                  // Hover playback stops at the edge; a clicked clip does not
+                  if (hoverPlayedRef.current && !video.paused) video.pause();
+                  hoverPlayedRef.current = false;
+                  setShowControls(true);
+                }}
+                onPointerDown={(e) => {
+                  clickPlayingRef.current = !e.currentTarget.paused;
+                }}
+                onClick={(e) => {
+                  const video = e.currentTarget;
+                  // A click hands the clip to the user: its controls stay on
+                  // from here on, on mouse-over included
+                  pinnedRef.current = true;
+                  setShowControls(true);
+                  const wasHover = hoverPlayedRef.current;
+                  hoverPlayedRef.current = false;
+                  const pausedBefore = !clickPlayingRef.current;
+                  const browserActed = video.paused !== pausedBefore;
+                  if (browserActed) {
+                    // The browser flipped the state as part of the click and
+                    // that is what the click meant — except a hover-started
+                    // clip, whose first click must keep it playing
+                    if (video.paused && wasHover) video.play().catch(() => {});
+                    return;
+                  }
+                  if (video.paused) {
+                    // Paused: click plays, and mouse-out will not pause it
+                    video.play().catch(() => {});
+                  } else if (wasHover) {
+                    // First click on a hover-started clip pins it; a browser
+                    // that pauses after the handlers has its pause undone
+                    // once the click settles
+                    setTimeout(() => {
+                      if (video.paused) video.play().catch(() => {});
+                    }, 0);
+                  } else {
+                    // Clicked again on a clicked clip: pause
+                    video.pause();
+                  }
+                }}
+              />
+            ) : cachedImageUrl ? (
+              <img
+                key={shot.is_flfi2v ? `${activeImageMode}-${activeVideoMode}` : shot.image_path}
+                src={cachedImageUrl}
+                alt={`Shot ${shot.index}`}
+                className="w-full h-full object-cover cursor-pointer hover:opacity-90 transition-opacity"
+                onClick={() => {
+                  // Get the currently displayed image path based on FLFI2V mode
+                  const currentImagePath = shot.is_flfi2v
+                    ? (activeImageMode === 'then'
+                      ? shot.then_image_path || shot.now_image_path || shot.image_path
+                      : shot.now_image_path || shot.then_image_path || shot.image_path)
+                    : shot.image_path;
+
+                  const activeIdx = fsImages.indexOf(currentImagePath ?? "");
+                  openFullscreen(activeIdx >= 0 ? activeIdx : 0);
+                }}
+                title="Click to view full screen"
+              />
+            ) : (
+              <span className="text-muted-foreground text-xs">
+                No media available
+              </span>
+            )}
+            {/* Reference hover overlay — a chip is being hovered: show its
+                reference image in place of the shot's own media. Click pins it
+                fullscreen. */}
+            {hoverPreview && (
+              <div className="absolute inset-0 z-20 bg-black/90 flex items-center justify-center animate-in fade-in duration-100">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={hoverPreview.src}
+                  alt={hoverPreview.label}
+                  title="Click to enlarge"
+                  className="max-w-full max-h-full object-contain cursor-zoom-in"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setRefLightbox(hoverPreview);
+                  }}
+                />
+                <div className="absolute bottom-0 left-0 right-0 bg-black/70 text-white text-[10px] px-2 py-1 text-center truncate pointer-events-none">
+                  {hoverPreview.label}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+
+        {/* Image Prompt */}
+        <TabsContent className="mt-0" value="image">
+          <div className="p-2 bg-muted rounded">
+            <div className="flex items-center justify-between mb-1">
+              <div className="flex items-center gap-1.5">
+                <div className="text-xs text-muted-foreground uppercase font-bold tracking-wider">
+                  Image Prompt
+                  {shot.is_flfi2v && (
+                    <span className={cn(
+                      "ml-2 text-[9px] px-1.5 py-0.5 rounded font-semibold",
+                      activeImageMode === 'then' ? "bg-purple-500 text-white" : "bg-pink-500 text-white"
+                    )}>
+                      {activeImageMode === 'then' ? 'THEN' : 'NOW'}
+                    </span>
+                  )}
+                </div>
+                <button
+                  onClick={() => setIsImagePromptExpanded(!isImagePromptExpanded)}
+                  className="p-0.5 hover:bg-background rounded text-muted-foreground hover:text-foreground transition-colors"
+                  title={isImagePromptExpanded ? "Collapse" : "Expand"}
+                >
+                  {isImagePromptExpanded ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+                </button>
+              </div>
+              <button
+                onClick={() => {
+                  const promptToCopy = shot.is_flfi2v
+                    ? (activeImageMode === 'then' ? shot.then_image_prompt : shot.now_image_prompt) || shot.image_prompt
+                    : shot.image_prompt;
+                  navigator.clipboard.writeText(promptToCopy || "");
+                  setCopiedField("image");
+                  setTimeout(() => setCopiedField(null), 1500);
+                }}
+                className="p-0.5 hover:bg-background rounded text-muted-foreground hover:text-foreground transition-colors"
+                title="Copy image prompt"
+              >
+                {copiedField === "image" ? (
+                  <ClipboardCheck className="w-3.5 h-3.5 text-green-500" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
               </button>
             </div>
-            <button
-              onClick={() => {
-                navigator.clipboard.writeText(shot.video_prompt || "");
-                setCopiedField("video");
-                setTimeout(() => setCopiedField(null), 1500);
-              }}
-              className="p-0.5 hover:bg-background rounded text-muted-foreground hover:text-foreground transition-colors"
-              title="Copy video prompt"
-            >
-              {copiedField === "video" ? (
-                <ClipboardCheck className="w-3.5 h-3.5 text-green-500" />
-              ) : (
-                <Copy className="w-3.5 h-3.5" />
-              )}
-            </button>
+            <div className={cn("text-sm whitespace-pre-wrap break-words", !isImagePromptExpanded && "line-clamp-2")}>
+              {shot.is_flfi2v
+                ? (activeImageMode === 'then' ? (shot.then_image_prompt || shot.image_prompt) : (shot.now_image_prompt || shot.image_prompt))
+                : shot.image_prompt}
+            </div>
           </div>
-          <div className={cn("text-xs font-mono whitespace-pre-wrap break-words", !isVideoPromptExpanded && "line-clamp-2")}>
-            {shot.video_prompt}
-          </div>
-        </div>
-      )}
+        </TabsContent>
 
-      {/* Sound FX Prompt */}
-      <div className="p-2 bg-muted rounded mt-2">
-        <div className="flex items-center justify-between mb-1">
-          <div className="text-xs text-muted-foreground uppercase font-bold tracking-wider">
-            Sound FX Prompt
-          </div>
-          <button
-            onClick={() => {
-              navigator.clipboard.writeText(shot.soundfx_prompt || shot.motion_prompt || "");
-              setCopiedField("soundfx");
-              setTimeout(() => setCopiedField(null), 1500);
-            }}
-            className="p-0.5 hover:bg-background rounded text-muted-foreground hover:text-foreground transition-colors"
-          >
-            {copiedField === "soundfx" ? (
-              <ClipboardCheck className="w-3.5 h-3.5 text-green-500" />
+        {/* Video Prompt (MiniMax H3) */}
+        <TabsContent className="mt-0" value="video">
+          <div className="p-2 bg-muted rounded">
+            {shot.video_prompt ? (
+              <>
+                <div className="flex items-center justify-between mb-1">
+                  <div className="flex items-center gap-1.5">
+                    <div className="text-xs text-muted-foreground uppercase font-bold tracking-wider">
+                      Video Prompt
+                    </div>
+                    <span className="text-[9px] px-1.5 py-0.5 rounded font-semibold bg-blue-500 text-white">
+                      H3
+                    </span>
+                    {shot.prompt_type && (
+                      <span className="text-[9px] px-1.5 py-0.5 rounded font-semibold bg-amber-500 text-white">
+                        {shot.prompt_type === 'video' ? 'ACTIVE' : 'OVERRIDE: MOTION'}
+                      </span>
+                    )}
+                    <button
+                      onClick={() => setIsVideoPromptExpanded(!isVideoPromptExpanded)}
+                      className="p-0.5 hover:bg-background rounded text-muted-foreground hover:text-foreground transition-colors"
+                      title={isVideoPromptExpanded ? "Collapse" : "Expand"}
+                    >
+                      {isVideoPromptExpanded ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+                    </button>
+                  </div>
+                  <button
+                    onClick={() => {
+                      navigator.clipboard.writeText(shot.video_prompt || "");
+                      setCopiedField("video");
+                      setTimeout(() => setCopiedField(null), 1500);
+                    }}
+                    className="p-0.5 hover:bg-background rounded text-muted-foreground hover:text-foreground transition-colors"
+                    title="Copy video prompt"
+                  >
+                    {copiedField === "video" ? (
+                      <ClipboardCheck className="w-3.5 h-3.5 text-green-500" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+                <div className={cn("text-xs font-mono whitespace-pre-wrap break-words", !isVideoPromptExpanded && "line-clamp-2")}>
+                  {shot.video_prompt}
+                </div>
+              </>
             ) : (
-              <Copy className="w-3.5 h-3.5" />
+              <div className="text-xs whitespace-pre-wrap break-words">
+                <span className="text-muted-foreground italic text-[10px]">
+                  No video prompt — the motion prompt is used
+                </span>
+              </div>
             )}
-          </button>
-        </div>
-        <div className="text-xs whitespace-pre-wrap break-words">
-          {shot.soundfx_prompt || (
-            <span className="text-muted-foreground italic text-[10px]">
-              Using motion prompt default
-            </span>
+          </div>
+          {/* The prompt's <d> speech, editable in place */}
+          {shot.video_prompt && /<d>/i.test(shot.video_prompt) && (
+            <ShotDialogueBox
+              prompt={shot.video_prompt}
+              characters={characters}
+              sceneDialogue={scenes?.find((s) => s.scene_id === shot.scene_id)?.dialogue}
+              shotCharacters={shotCharacters}
+              onSave={async (videoPrompt) => {
+                await updateShot.mutateAsync({ video_prompt: videoPrompt });
+                toast.success("Dialogue saved", {
+                  description: `Shot ${shot.index}: the dialogs were written back into the video prompt.`,
+                });
+              }}
+            />
           )}
-        </div>
-      </div>
+        </TabsContent>
+
+        {/* Motion Prompt */}
+        <TabsContent className="mt-0" value="motion">
+          <div key={shot.is_flfi2v ? `motion-section-${activeVideoMode}` : 'motion-section'} className="p-2 bg-muted rounded">
+            <div className="flex items-center justify-between mb-1">
+              <div className="flex items-center gap-1.5">
+                <div className="text-xs text-muted-foreground uppercase font-bold tracking-wider">
+                  Motion Prompt
+                  {shot.is_flfi2v && (
+                    <span className={cn(
+                      "ml-2 text-[9px] px-1.5 py-0.5 rounded font-semibold",
+                      activeVideoMode === 'meeting' ? "bg-purple-500 text-white" : "bg-pink-500 text-white"
+                    )}>
+                      {activeVideoMode === 'meeting' ? 'MEETING' : 'DEPARTURE'}
+                    </span>
+                  )}
+                </div>
+                <button
+                  onClick={() => setIsMotionPromptExpanded(!isMotionPromptExpanded)}
+                  className="p-0.5 hover:bg-background rounded text-muted-foreground hover:text-foreground transition-colors"
+                  title={isMotionPromptExpanded ? "Collapse" : "Expand"}
+                >
+                  {isMotionPromptExpanded ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+                </button>
+              </div>
+              <button
+                onClick={() => {
+                  const promptToCopy = shot.is_flfi2v
+                    ? (activeVideoMode === 'meeting' ? shot.meeting_video_prompt : shot.departure_video_prompt) || shot.motion_prompt
+                    : shot.motion_prompt;
+                  navigator.clipboard.writeText(promptToCopy || "");
+                  setCopiedField("motion");
+                  setTimeout(() => setCopiedField(null), 1500);
+                }}
+                className="p-0.5 hover:bg-background rounded text-muted-foreground hover:text-foreground transition-colors"
+                title="Copy motion prompt"
+              >
+                {copiedField === "motion" ? (
+                  <ClipboardCheck className="w-3.5 h-3.5 text-green-500" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+              </button>
+            </div>
+            <div key={shot.is_flfi2v ? `motion-${activeVideoMode}` : 'motion'} className={cn("text-sm whitespace-pre-wrap break-words", !isMotionPromptExpanded && "line-clamp-2")}>
+              {shot.is_flfi2v
+                ? (activeVideoMode === 'meeting' ? (shot.meeting_video_prompt || shot.motion_prompt) : (shot.departure_video_prompt || shot.motion_prompt))
+                : shot.motion_prompt}
+            </div>
+          </div>
+        </TabsContent>
+
+        {/* Sound FX Prompt */}
+        <TabsContent className="mt-0" value="soundfx">
+          <div className="p-2 bg-muted rounded">
+            <div className="flex items-center justify-between mb-1">
+              <div className="text-xs text-muted-foreground uppercase font-bold tracking-wider">
+                Sound FX Prompt
+              </div>
+              <button
+                onClick={() => {
+                  navigator.clipboard.writeText(shot.soundfx_prompt || shot.motion_prompt || "");
+                  setCopiedField("soundfx");
+                  setTimeout(() => setCopiedField(null), 1500);
+                }}
+                className="p-0.5 hover:bg-background rounded text-muted-foreground hover:text-foreground transition-colors"
+                title="Copy sound FX prompt"
+              >
+                {copiedField === "soundfx" ? (
+                  <ClipboardCheck className="w-3.5 h-3.5 text-green-500" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+              </button>
+            </div>
+            <div className="text-xs whitespace-pre-wrap break-words">
+              {shot.soundfx_prompt || (
+                <span className="text-muted-foreground italic text-[10px]">
+                  Using motion prompt default
+                </span>
+              )}
+            </div>
+          </div>
+        </TabsContent>
+
+        {/* Music Prompt */}
+        <TabsContent className="mt-0" value="music">
+          <div className="p-2 bg-muted rounded">
+            <div className="flex items-center justify-between mb-1">
+              <div className="flex items-center gap-1.5">
+                <div className="text-xs text-muted-foreground uppercase font-bold tracking-wider">
+                  Music Prompt
+                </div>
+                <button
+                  onClick={() => setIsMusicPromptExpanded(!isMusicPromptExpanded)}
+                  className="p-0.5 hover:bg-background rounded text-muted-foreground hover:text-foreground transition-colors"
+                  title={isMusicPromptExpanded ? "Collapse" : "Expand"}
+                >
+                  {isMusicPromptExpanded ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+                </button>
+              </div>
+              <button
+                onClick={() => {
+                  navigator.clipboard.writeText(shot.music_prompt || "");
+                  setCopiedField("music");
+                  setTimeout(() => setCopiedField(null), 1500);
+                }}
+                className="p-0.5 hover:bg-background rounded text-muted-foreground hover:text-foreground transition-colors"
+                title="Copy music prompt"
+              >
+                {copiedField === "music" ? (
+                  <ClipboardCheck className="w-3.5 h-3.5 text-green-500" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+              </button>
+            </div>
+            <div className={cn("text-sm whitespace-pre-wrap break-words", !isMusicPromptExpanded && "line-clamp-2")}>
+              {shot.music_prompt || (
+                <span className="text-muted-foreground italic text-[10px]">
+                  No music prompt for this shot
+                </span>
+              )}
+            </div>
+          </div>
+        </TabsContent>
+      </Tabs>
 
       {/* Narration */}
       {shot.narration && (
@@ -1715,7 +1895,7 @@ export function ShotCard({
               soundfxWorkflow: config.soundfxWorkflow,
               soundfxPrompt: config.soundfxPrompt,
             });
-            setViewMode("video");
+            setActiveTab("video");
             toast.info("Video regeneration started", {
               description: `Shot ${shot.index}${shot.is_flfi2v && videoVariant ? ` (${videoVariant.charAt(0).toUpperCase() + videoVariant.slice(1)})` : ""} video is being generated.`,
             });

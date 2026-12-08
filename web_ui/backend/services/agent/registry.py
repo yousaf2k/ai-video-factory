@@ -1099,12 +1099,17 @@ async def tool_queue_action(args: dict) -> Any:
     (action, item_id) = _require(args, "action", "item_id")
     qs = _qs()
     if action == "cancel":
+        item = qs.get_item(item_id)
+        was_active = bool(item) and item.status == "active"
         ok = qs.mark_cancelled(item_id)
-        from core import comfy_client
-        try:
-            comfy_client.interrupt_generation()
-        except Exception:
-            pass
+        # Stop this item's own ComfyUI prompt on the server it was routed to
+        if ok and was_active:
+            try:
+                gen = _gen()
+                if gen.is_item_running(item_id) and gen.get_item_engine(item) == 'comfyui':
+                    gen.interrupt_item(item)
+            except Exception:
+                pass
     elif action == "pause":
         ok = qs.mark_paused(item_id)
     elif action == "resume":
@@ -1433,6 +1438,52 @@ def tool_delete_file(args: dict) -> Any:
 
 
 @tool(
+    "view_image", "vision",
+    "Load an image so you can SEE it (vision). Call this before judging any image's content or "
+    "quality: shot stills, character sheets, scene backgrounds, prop sheets, thumbnails. Give a "
+    "file path, a project-media reference (p/<project_id>/<dir>/<file>), or shot_index + "
+    "project_id for a shot's current image. The image is attached to the conversation for your "
+    "next reply.",
+    _obj({
+        "path": _s("Image file path (project-relative when project_id is given, or absolute)"),
+        "project_id": _s("Project id — scopes relative paths; required with shot_index"),
+        "asset_ref": _s("Project-media reference: p/<project_id>/<dir>/<file>"),
+        "shot_index": _i("View this shot's current image (requires project_id)"),
+    }),
+)
+def tool_view_image(args: dict) -> Any:
+    from web_ui.backend.services.agent import file_ops
+    path = args.get("path")
+    ref = args.get("asset_ref")
+    shot_index = args.get("shot_index")
+    project_id = args.get("project_id")
+    if sum(v not in (None, "") for v in (path, ref, shot_index)) != 1:
+        raise ValueError("Give exactly one of: path, asset_ref, shot_index.")
+    if ref:
+        if not str(ref).startswith("p/"):
+            raise ValueError("asset_ref must be a project-media reference: p/<project_id>/<dir>/<file>")
+        path = f"output/projects/{str(ref)[2:]}"
+    elif shot_index is not None:
+        if not project_id:
+            raise ValueError("shot_index requires project_id")
+        shots = _pm().get_shots(project_id) or []
+        shot = _resolve_shot(shot_index, shots)
+        if shot is None:
+            raise ValueError(f"Shot '{shot_index}' not found (project has {len(shots)} shots)")
+        image_path = (shot.get("image_path")
+                      or shot.get("now_image_path")
+                      or shot.get("then_image_path"))
+        if not image_path:
+            raise ValueError(
+                f"Shot {shot.get('index')} has no image yet (r2v projects have no per-shot "
+                "images — view its references or the character sheets instead)")
+        # Stored as output/projects/<pid>/images/... — already repo-relative
+        path = image_path
+        project_id = None
+    return file_ops.load_image_for_vision(path, project_id)
+
+
+@tool(
     "search_files", "files",
     "Search file CONTENTS. Uses PowerShell Select-String on Windows and grep on Linux, "
     "with a Python fallback. Roots: 'project' (needs project_id), 'projects', 'output', "
@@ -1572,8 +1623,13 @@ def get_effective_tools(agent_cfg: Optional[dict] = None) -> Dict[str, Tool]:
 
 
 async def execute_tool(name: str, arguments: Dict[str, Any],
-                       agent_cfg: Optional[dict] = None) -> Dict[str, Any]:
-    """Execute a built-in tool by name. Returns {ok, tool, result|error}."""
+                       agent_cfg: Optional[dict] = None,
+                       include_images: bool = False) -> Dict[str, Any]:
+    """Execute a built-in tool by name. Returns {ok, tool, result|error}.
+
+    `include_images`: when False (MCP clients, the UI log), an `image`
+    payload in the result is replaced by an `image_omitted` note — only the
+    agent engine carries the actual image bytes."""
     arguments = arguments or {}
     try:
         tool_def = TOOLS.get(name)
@@ -1588,6 +1644,9 @@ async def execute_tool(name: str, arguments: Dict[str, Any],
             result = await tool_def.handler(arguments)
         else:
             result = await asyncio.to_thread(tool_def.handler, arguments)
+        if (not include_images and isinstance(result, dict) and "image" in result):
+            result["image_omitted"] = True
+            del result["image"]
         return {"ok": True, "tool": name, "result": result}
     except Exception as exc:  # noqa: BLE001 — errors go back to the LLM as tool results
         return {"ok": False, "tool": name, "error": str(exc)}

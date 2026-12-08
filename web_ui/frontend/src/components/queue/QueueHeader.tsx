@@ -20,7 +20,8 @@ import {
   Play,
   Filter,
   RotateCw,
-  Clock
+  Clock,
+  AlertTriangle
 } from 'lucide-react';
 
 const ETA_CATEGORY_LABELS: Record<string, string> = {
@@ -231,6 +232,19 @@ export function QueueHeader({
           </span>
         )}
       </div>
+
+      {/* Why ComfyUI items are not starting: no server configured for their
+          kind of asset, all matching servers offline, or all busy */}
+      {statistics.comfyui_wait && (
+        <div className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-700 dark:text-amber-300">
+          <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+          <span>
+            <span className="font-medium tabular-nums">{statistics.comfyui_wait.count}</span> ComfyUI item
+            {statistics.comfyui_wait.count === 1 ? '' : 's'} waiting — {statistics.comfyui_wait.reason}. Manage servers
+            under Configuration → ComfyUI Servers.
+          </span>
+        </div>
+      )}
 
       {/* Controls row: selection, view, filters — queue actions right */}
       <div className="flex flex-wrap items-center gap-2">

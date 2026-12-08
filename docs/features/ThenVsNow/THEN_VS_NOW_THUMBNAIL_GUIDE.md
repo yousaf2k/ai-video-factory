@@ -451,8 +451,7 @@ Users can manually edit thumbnail prompts in the story.json file before generati
 ## Additional Resources
 
 - **Scene Requirements:** `THEN_VS_NOW_SCENE_REQUIREMENTS.md`
-- **Character Prompts:** `FLFI2V_SELFIE_COMPOSITION.md`
-- **Viewing Prompts:** `VIEWING_FLFI2V_PROMPTS.md`
+- **Character Prompts:** `VIEWING_FLFI2V_PROMPTS.md`
 - **Quick Start:** `THEN_VS_NOW_QUICKSTART.md`
 
 ---

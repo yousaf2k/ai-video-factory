@@ -182,6 +182,13 @@ it would push a prompt past the 7,000-character cap.
 - **Scene card** — a *Dialogue* block lists the lines (speaker, delivery, words). In edit mode the
   dialogue is a structured editor (speaker from the story cast, line, delivery, add/remove) with a
   live line/word/speech-seconds readout. **Replan** the scene afterwards to place edited lines.
+- **Shot card** — the Video tab lists the shot's `<d>` speech below the prompt as
+  `Character Name : dialog`, one line per block. The speaker id (`(S1)`) is traced back to the cast
+  by the voice description or name beside it (falling back to the scene's scripted line, the speech
+  cue, or a neutral `S1` label when nothing matches). Editing a line and pressing the small **Save**
+  rewrites only the words inside its `<d>` block — the `[Language]` tag and the rest of the prompt
+  stay untouched; deleting a line removes the block. Lines cannot be added (each line maps to one
+  existing block; a typed new line is reported as unsaved). See `web_ui/frontend/src/lib/shotDialogue.ts`.
 - **Characters** — a *Voice* field per character.
 - **Project page** — the scene list shows each scene's dialogue under the narration.
 
@@ -211,5 +218,4 @@ into the scenes in the editor) and then re-plan the shots.
 | `core/story_engine.py` | dialogue language, word budgets, placeholders, fit check |
 | `core/shot_planner.py` | voices in the cast block, dialogue rules, coverage enforcement, clip pacing |
 | `core/r2v_composer.py` | voice embedding (`voice.text` → `voice_type`) |
-| `core/scene_graph.py` | passes `dialogue` through on the CLI path |
 | `tests/unit/test_movie_dialogue.py` | unit tests for the whole chain |

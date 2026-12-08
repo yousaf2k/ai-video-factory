@@ -14,7 +14,7 @@ Google sign-in.
 3. Generate images as usual — per-shot dialog, batch grid, character references, thumbnails and
    scene backgrounds all honor the `flow` mode.
 
-CLI: `IMAGE_GENERATION_MODE="flow"` in `.env` (or `IMAGE_GENERATION_MODE` in `config.py`).
+Config: `IMAGE_GENERATION_MODE="flow"` in `.env` (or `IMAGE_GENERATION_MODE` in `config.py`).
 
 ## Settings
 
