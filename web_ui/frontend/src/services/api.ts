@@ -11,6 +11,7 @@ import type {
   UpdateStoryRequest,
   Shot,
   UpdateShotRequest,
+  UpdateShotSettingsRequest,
   DirectorsByType,
   DirectorTree,
   DirectorPreview,
@@ -26,6 +27,11 @@ import type {
   AssetGenerationStatus,
   GenerateAssetRequest,
   GenerateOptions,
+  ComfyUIServersResponse,
+  ComfyUIServer,
+  ComfyUIServerStatus,
+  ComfyUIServerFields,
+  ComfyUIServerProbe,
   LLMLogListResponse,
   LLMLogEntryDetail,
 } from '@/types';
@@ -190,6 +196,19 @@ class ApiClient {
   async updateShot(projectId: string, shotIdOrIndex: string | number, request: UpdateShotRequest): Promise<Shot> {
     const response = await this.client.put<Shot>(
       `/api/projects/${projectId}/shots/${shotIdOrIndex}`,
+      request
+    );
+    return response.data;
+  }
+
+  // User-defined shot settings (shots_settings.json — bookmark etc.); only the supplied fields change
+  async updateShotSettings(
+    projectId: string,
+    shotIdOrIndex: string | number,
+    request: UpdateShotSettingsRequest
+  ): Promise<{ status: string; settings: Partial<Shot> }> {
+    const response = await this.client.put(
+      `/api/projects/${projectId}/shots/${shotIdOrIndex}/settings`,
       request
     );
     return response.data;
@@ -735,6 +754,40 @@ class ApiClient {
 
   async launchBrowser(): Promise<{ status: string, message: string }> {
     const response = await this.client.post<{ status: string, message: string }>('/api/config/launch-browser');
+    return response.data;
+  }
+
+  // ComfyUI server pool
+  async getComfyUIServers(): Promise<ComfyUIServersResponse> {
+    const response = await this.client.get<ComfyUIServersResponse>('/api/config/comfyui-servers');
+    return response.data;
+  }
+
+  /** Live probe of every server (online / GPU / queue depth). Hits each server, so poll sparingly. */
+  async getComfyUIServersStatus(): Promise<ComfyUIServerStatus[]> {
+    const response = await this.client.get<{ servers: ComfyUIServerStatus[] }>('/api/config/comfyui-servers/status');
+    return response.data.servers;
+  }
+
+  /** Probe one server: an unsaved `url` from the form, or a saved `server_id` */
+  async testComfyUIServer(request: { server_id?: string; url?: string }): Promise<ComfyUIServerProbe & { url: string }> {
+    const response = await this.client.post<ComfyUIServerProbe & { url: string }>('/api/config/comfyui-servers/test', request);
+    return response.data;
+  }
+
+  async addComfyUIServer(fields: ComfyUIServerFields): Promise<ComfyUIServer> {
+    const response = await this.client.post<ComfyUIServer>('/api/config/comfyui-servers', fields);
+    return response.data;
+  }
+
+  /** Partial update — only the keys present are applied (e.g. { enabled: false }) */
+  async updateComfyUIServer(serverId: string, fields: ComfyUIServerFields): Promise<ComfyUIServer> {
+    const response = await this.client.put<ComfyUIServer>(`/api/config/comfyui-servers/${serverId}`, fields);
+    return response.data;
+  }
+
+  async deleteComfyUIServer(serverId: string): Promise<{ status: string; message: string }> {
+    const response = await this.client.delete<{ status: string; message: string }>(`/api/config/comfyui-servers/${serverId}`);
     return response.data;
   }
 

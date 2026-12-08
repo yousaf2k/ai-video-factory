@@ -61,7 +61,7 @@ def resolve_read_path(path: str, project_id: Optional[str] = None) -> str:
 # Repo locations the file tools must never write (use dedicated tools instead).
 _REPO_WRITE_GUARD = {
     "docs", "directors", "workflow", "core", "web_ui", "tests", "agent_skills",
-    "mcp_server", "scripts", "batch_videos.py", "projects.py", "regenerate.py",
+    "mcp_server", "scripts",
     "run_tests.py", "config.py", "requirements.txt", "readme.md", "agents.md",
     "styles.json",
 }
@@ -112,6 +112,73 @@ def _resolve(path: str, project_id: Optional[str]) -> str:
 
 def _is_inside(path: str, roots: List[str]) -> bool:
     return any(path == root or path.startswith(root + os.sep) for root in roots)
+
+
+# ------------------------------------------------------------------ vision
+
+# Image types the agent may load for itself (view_image)
+_IMAGE_MIME_BY_EXT = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+}
+MAX_IMAGE_FILE_BYTES = 30 * 1024 * 1024
+
+
+def load_image_for_vision(path: str, project_id: Optional[str] = None) -> dict:
+    """Load, downscale and base64-encode an image for the agent's vision.
+
+    Returns metadata plus an `image` payload ({data_url, mime}) that the agent
+    engine attaches to the conversation — the bytes never reach the text
+    transcript, the logs or the persisted conversation file.
+    """
+    abs_path = resolve_read_path(path, project_id)
+    ext = os.path.splitext(abs_path)[1].lower()
+    mime = _IMAGE_MIME_BY_EXT.get(ext)
+    if not mime:
+        raise ValueError(
+            f"'{ext or 'no extension'}' is not a supported image type (png, jpg, webp, gif)")
+    if not os.path.isfile(abs_path):
+        raise FileNotFoundError(f"Image not found: {os.path.basename(abs_path)}")
+    if os.path.getsize(abs_path) > MAX_IMAGE_FILE_BYTES:
+        raise ValueError("Image is too large to inspect (over 30 MB).")
+
+    import base64
+    import io
+
+    from PIL import Image
+
+    with Image.open(abs_path) as img:
+        width, height = img.size
+        max_dim = int(getattr(config, "AGENT_VISION_MAX_PIXELS", 1568) or 1568)
+        scale = min(1.0, max_dim / float(max(width, height, 1)))
+        frame = img.copy()
+        if frame.mode not in ("RGB", "RGBA"):
+            frame = frame.convert("RGBA")
+        if scale < 1.0:
+            frame = frame.resize(
+                (max(1, round(width * scale)), max(1, round(height * scale))),
+                Image.LANCZOS)
+        buf = io.BytesIO()
+        if frame.mode == "RGBA" or mime == "image/png":
+            frame.save(buf, format="PNG")
+            out_mime = "image/png"
+        else:
+            frame.convert("RGB").save(buf, format="JPEG", quality=85)
+            out_mime = "image/jpeg"
+
+    data = base64.b64encode(buf.getvalue()).decode("ascii")
+    return {
+        "path": abs_path,
+        "width": width,
+        "height": height,
+        "file_bytes": os.path.getsize(abs_path),
+        "sent_width": frame.width,
+        "sent_height": frame.height,
+        "image": {"data_url": f"data:{out_mime};base64,{data}", "mime": out_mime},
+    }
 
 
 # --------------------------------------------------------------------- ops

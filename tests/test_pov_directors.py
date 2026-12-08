@@ -67,9 +67,8 @@ def check_documentation():
     print()
 
     docs = {
-        'User Guide': 'docs/PREHISTORIC_POV_GUIDE.md',
-        'Quick Start': 'docs/PREHISTORIC_POV_QUICKSTART.md',
-        'Implementation Summary': 'docs/PREHISTORIC_POV_IMPLEMENTATION_SUMMARY.md'
+        'User Guide': 'docs/directors/PREHISTORIC_POV_GUIDE.md',
+        'Quick Start': 'docs/directors/PREHISTORIC_POV_QUICKSTART.md'
     }
 
     all_passed = True
@@ -124,13 +123,13 @@ def print_usage_examples():
 
     examples = [
         ("Generate POV Story",
-         "python core/main.py --story-director prehistoric_pov --idea \"Time traveler encounters T-Rex\""),
+         "Web UI: New Project -> Story Director: prehistoric_pov -> \"Time traveler encounters T-Rex\""),
 
         ("Generate POV Images",
-         "python core/main.py --shots-director prehistoric_pov --resume [project_id]"),
+         "Web UI: open the project and generate scenes/shots (Shots Director: prehistoric_pov)"),
 
         ("Generate Full POV Video",
-         "python core/main.py --story-director prehistoric_pov --shots-director prehistoric_pov --idea \"Triceratops herd encounter\""),
+         "Web UI: create the project with Story + Shots Director prehistoric_pov, then batch-generate"),
     ]
 
     for title, command in examples:
@@ -200,14 +199,12 @@ def main():
         print("The Prehistoric POV directors are ready to use.")
         print()
         print("Next steps:")
-        print("  1. Test story generation:")
-        print("     python core/main.py --story-director prehistoric_pov --idea \"T-Rex encounter\"")
+        print("  1. Start the web UI:")
+        print("     python web_ui/start.py")
         print()
-        print("  2. Test image generation:")
-        print("     python core/main.py --shots-director prehistoric_pov --resume [project_id]")
+        print("  2. Create a project with the prehistoric_pov story/shots directors")
         print()
-        print("  3. Generate full video:")
-        print("     python core/main.py --story-director prehistoric_pov --shots-director prehistoric_pov --idea \"Dinosaur survival\" --render")
+        print("  3. Generate scenes, shots, images and videos from the UI")
         print()
         return 0
     else:

@@ -3,7 +3,7 @@ LLM Provider Base Classes
 Abstract base class for all LLM providers (Gemini, OpenAI, Z.AI, Qwen, Kimi K2 2.5)
 """
 from abc import ABC, abstractmethod
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
 import logging
 import time
 import requests
@@ -56,19 +56,61 @@ class LLMProvider(ABC):
     # compat.thinkingFormat in models.json (None = no thinking field).
     default_thinking_format: Optional[str] = None
 
+    # Whether ask() can carry images (agent vision). Providers whose API has
+    # no image content shape leave this False — the agent then tells the model
+    # (and user) that images cannot be inspected instead of failing.
+    supports_vision: bool = False
+
     @abstractmethod
-    def ask(self, prompt: str, response_format: str = None) -> str:
+    def ask(self, prompt: str, response_format: str = None,
+            images: Optional[List[str]] = None) -> str:
         """
         Send prompt to LLM and return text response.
 
         Args:
             prompt: The text prompt to send
             response_format: Optional format hint (e.g., "application/json")
+            images: Optional data URLs ("data:image/png;base64,...") attached
+                to the prompt for vision-capable providers. Ignored (or
+                rejected by the API) elsewhere.
 
         Returns:
             Text response from LLM
         """
         pass
+
+    @staticmethod
+    def _split_data_url(data_url: str) -> Tuple[str, str]:
+        """("data:image/png;base64,....") -> ("image/png", "<b64 payload>")."""
+        header, _, payload = (data_url or "").partition(",")
+        mime = "image/png"
+        if header.startswith("data:") and ";" in header:
+            mime = header[5:header.index(";")] or mime
+        return mime, payload
+
+    def _openai_content(self, prompt: str, images: Optional[List[str]]) -> Any:
+        """Content for OpenAI-compatible chat APIs: a plain string, or a
+        text + image_url block list when images are attached (vision models
+        on OpenAI-compatible endpoints, GLM-4V, Qwen-VL, Kimi vision, LM
+        Studio)."""
+        if not images:
+            return prompt
+        return [{"type": "text", "text": prompt}] + [
+            {"type": "image_url", "image_url": {"url": du}} for du in images
+        ]
+
+    @staticmethod
+    def _redact_images(payload: Any) -> Any:
+        """Deep copy of a request body with image payloads replaced by a
+        placeholder, so the full wire-traffic log never carries megabytes of
+        base64."""
+        if isinstance(payload, dict):
+            return {k: LLMProvider._redact_images(v) for k, v in payload.items()}
+        if isinstance(payload, list):
+            return [LLMProvider._redact_images(v) for v in payload]
+        if isinstance(payload, str) and payload.startswith("data:image/"):
+            return "<image data-url omitted>"
+        return payload
 
     @property
     @abstractmethod
@@ -329,7 +371,7 @@ class LLMProvider(ABC):
 
         stream_data = dict(data)
         stream_data["stream"] = True
-        self.log_raw_request(url, "POST", headers, stream_data)
+        self.log_raw_request(url, "POST", headers, self._redact_images(stream_data))
         response = http_session.post(url, json=stream_data, headers=headers, stream=True, **kwargs)
         if response.status_code != 200:
             self.log_raw_response(
@@ -394,6 +436,8 @@ class LLMProvider(ABC):
 class GeminiProvider(LLMProvider):
     """Google Gemini API provider (refactored from gemini_engine.py)"""
 
+    supports_vision = True
+
     def __init__(self, api_key: str, model: str, base_url: str = None):
         self.api_key = api_key
         self.model = model
@@ -417,14 +461,16 @@ class GeminiProvider(LLMProvider):
         self._thinking_disabled = True
         return True
 
-    def ask(self, prompt: str, response_format: str = None) -> str:
-        """Send prompt to Gemini API"""
+    def ask(self, prompt: str, response_format: str = None,
+            images: Optional[List[str]] = None) -> str:
+        """Send prompt (plus optional images) to Gemini API"""
         self.validate_config()
         self.log_request(prompt, response_format)
         self.log_request_full(prompt, response_format)
 
         start_time = time.time()
         try:
+            import base64 as _b64
             import google.genai as genai
             from google.genai import types
 
@@ -473,6 +519,14 @@ class GeminiProvider(LLMProvider):
                         logger.debug(f"Gemini thinking_config for level '{level}' unavailable, continuing with defaults: {cfg_err}")
             gen_config = types.GenerateContentConfig(**gen_config_kwargs)
 
+            # Vision: images travel as inline bytes beside the text prompt
+            contents: Any = prompt
+            if images:
+                contents = [prompt] + [
+                    types.Part.from_bytes(data=_b64.b64decode(payload), mime_type=mime)
+                    for mime, payload in (self._split_data_url(du) for du in images)
+                ]
+
             # Full raw request/response log (SDK path; auth header redacted)
             self.log_raw_request(
                 f"{self.base_url or 'https://generativelanguage.googleapis.com'}"
@@ -488,7 +542,7 @@ class GeminiProvider(LLMProvider):
                     body={"contents": prompt, "generation_config": gen_config_kwargs})
                 stream = client.models.generate_content_stream(
                     model=self.model,
-                    contents=prompt,
+                    contents=contents,
                     config=gen_config
                 )
                 parts = []
@@ -523,7 +577,7 @@ class GeminiProvider(LLMProvider):
             else:
                 response = client.models.generate_content(
                     model=self.model,
-                    contents=prompt,
+                    contents=contents,
                     config=gen_config
                 )
                 self.log_raw_response(200, response)
@@ -543,6 +597,8 @@ class GeminiProvider(LLMProvider):
 
 class OpenAIProvider(LLMProvider):
     """OpenAI (ChatGPT) API provider"""
+
+    supports_vision = True
 
     default_thinking_format = "openai"
 
@@ -576,8 +632,9 @@ class OpenAIProvider(LLMProvider):
     def requires_api_key(self) -> bool:
         return True
 
-    def ask(self, prompt: str, response_format: str = None) -> str:
-        """Send prompt to OpenAI API"""
+    def ask(self, prompt: str, response_format: str = None,
+            images: Optional[List[str]] = None) -> str:
+        """Send prompt (plus optional images) to OpenAI API"""
         self.validate_config()
         self.log_request(prompt, response_format)
         self.log_request_full(prompt, response_format)
@@ -591,9 +648,14 @@ class OpenAIProvider(LLMProvider):
 
             # Make request (chat completions — the Responses API takes `input`,
             # not `messages`, and does not return `.choices`)
+            content: Any = prompt
+            if images:
+                content = [{"type": "text", "text": prompt}] + [
+                    {"type": "image_url", "image_url": {"url": du}} for du in images
+                ]
             request_kwargs = {
                 "model": self.model,
-                "messages": [{"role": "user", "content": prompt}],
+                "messages": [{"role": "user", "content": content}],
             }
             # Thinking control: dispatched by the active model's
             # compat.thinkingFormat (models.json) — "openai" injects
@@ -610,7 +672,7 @@ class OpenAIProvider(LLMProvider):
             self.log_raw_request(
                 f"{self.base_url or 'https://api.openai.com/v1'}/chat/completions",
                 headers={"Authorization": f"Bearer {self.api_key or ''}"},
-                body=request_kwargs)
+                body=self._redact_images(request_kwargs))
 
             if self._console_stream_enabled():
                 # Stream tokens to the console via the SDK; the assembled text
@@ -672,6 +734,8 @@ class AnthropicProvider(LLMProvider):
     thinking); the class default matches for unregistered model ids.
     """
 
+    supports_vision = True
+
     default_thinking_format = "anthropic"
 
     ANTHROPIC_VERSION = "2023-06-01"
@@ -725,20 +789,32 @@ class AnthropicProvider(LLMProvider):
             b.get("text") or "" for b in blocks
             if isinstance(b, dict) and b.get("type") == "text")
 
-    def _request_body(self, prompt: str) -> dict:
+    def _request_body(self, prompt: str,
+                      images: Optional[List[str]] = None) -> dict:
         """Messages API request body (max_tokens is required by Anthropic)."""
+        content: Any = prompt
+        if images:
+            # Images precede the text (Anthropic recommends grounding blocks first)
+            blocks: List[dict] = []
+            for du in images:
+                mime, payload = self._split_data_url(du)
+                blocks.append({"type": "image", "source": {
+                    "type": "base64", "media_type": mime, "data": payload}})
+            blocks.append({"type": "text", "text": prompt})
+            content = blocks
         data = {
             "model": self.model,
             "max_tokens": self.max_tokens,
-            "messages": [{"role": "user", "content": prompt}],
+            "messages": [{"role": "user", "content": content}],
         }
         fields = self._thinking_request_fields()
         if fields:
             data.update(fields)
         return data
 
-    def ask(self, prompt: str, response_format: str = None) -> str:
-        """Send prompt to the Anthropic Messages API"""
+    def ask(self, prompt: str, response_format: str = None,
+            images: Optional[List[str]] = None) -> str:
+        """Send prompt (plus optional images) to the Anthropic Messages API"""
         self.validate_config()
         self.log_request(prompt, response_format)
         self.log_request_full(prompt, response_format)
@@ -751,14 +827,15 @@ class AnthropicProvider(LLMProvider):
                 "anthropic-version": self.ANTHROPIC_VERSION,
                 "Content-Type": "application/json",
             }
-            data = self._request_body(prompt)
+            data = self._request_body(prompt, images)
 
             if self._console_stream_enabled():
                 # Stream tokens to the console via the SSE endpoint; the
                 # assembled text is returned and logged like the blocked path.
                 stream_data = dict(data)
                 stream_data["stream"] = True
-                self.log_raw_request(url, "POST", headers, stream_data)
+                self.log_raw_request(url, "POST", headers,
+                                     self._redact_images(stream_data))
                 response = http_session.post(
                     url, json=stream_data, headers=headers,
                     stream=True, timeout=self.timeout)
@@ -815,6 +892,8 @@ class AnthropicProvider(LLMProvider):
 class ZAIProvider(LLMProvider):
     """Z.AI (Zhipu / BigModel) API provider"""
 
+    supports_vision = True  # GLM-4V and newer GLM models accept image_url content
+
     default_thinking_format = "zai"
 
     def __init__(self, api_key: str, model: str, base_url: str = None, disable_ssl_verify: bool = False,
@@ -852,8 +931,9 @@ class ZAIProvider(LLMProvider):
     def requires_api_key(self) -> bool:
         return True
 
-    def ask(self, prompt: str, response_format: str = None) -> str:
-        """Send prompt to Z.AI API"""
+    def ask(self, prompt: str, response_format: str = None,
+            images: Optional[List[str]] = None) -> str:
+        """Send prompt (plus optional images) to Z.AI API"""
         self.validate_config()
         self.log_request(prompt, response_format)
         self.log_request_full(prompt, response_format)
@@ -873,7 +953,8 @@ class ZAIProvider(LLMProvider):
 
             data = {
                 "model": self.model,
-                "messages": [{"role": "user", "content": prompt}],
+                "messages": [{"role": "user",
+                              "content": self._openai_content(prompt, images)}],
                 "stream": False,
                 "max_tokens": self.max_tokens
             }
@@ -908,7 +989,9 @@ class ZAIProvider(LLMProvider):
 
 
 class DeepSeekProvider(LLMProvider):
-    """DeepSeek API provider (OpenAI-compatible)"""
+    """DeepSeek API provider (OpenAI-compatible, V4.1+ models with native vision)"""
+
+    supports_vision = True  # V4.1-Flash and newer accept image_url content
 
     default_thinking_format = "deepseek"
 
@@ -928,8 +1011,9 @@ class DeepSeekProvider(LLMProvider):
     def requires_api_key(self) -> bool:
         return True
 
-    def ask(self, prompt: str, response_format: str = None) -> str:
-        """Send prompt to DeepSeek API"""
+    def ask(self, prompt: str, response_format: str = None,
+            images: Optional[List[str]] = None) -> str:
+        """Send prompt (plus optional images) to DeepSeek API"""
         self.validate_config()
         self.log_request(prompt, response_format)
         self.log_request_full(prompt, response_format)
@@ -945,7 +1029,8 @@ class DeepSeekProvider(LLMProvider):
 
             data = {
                 "model": self.model,
-                "messages": [{"role": "user", "content": prompt}],
+                "messages": [{"role": "user",
+                              "content": self._openai_content(prompt, images)}],
                 "stream": False,
                 "max_tokens": self.max_tokens
             }
@@ -969,6 +1054,8 @@ class DeepSeekProvider(LLMProvider):
 class QwenProvider(LLMProvider):
     """Qwen (Alibaba Cloud DashScope, OpenAI-compatible mode) API provider"""
 
+    supports_vision = True  # Qwen-VL models accept image_url content
+
     default_thinking_format = "qwen"
 
     def __init__(self, api_key: str, model: str, base_url: str = None):
@@ -988,8 +1075,9 @@ class QwenProvider(LLMProvider):
     def requires_api_key(self) -> bool:
         return True
 
-    def ask(self, prompt: str, response_format: str = None) -> str:
-        """Send prompt to Qwen API via DashScope compatible-mode"""
+    def ask(self, prompt: str, response_format: str = None,
+            images: Optional[List[str]] = None) -> str:
+        """Send prompt (plus optional images) to Qwen API via DashScope compatible-mode"""
         self.validate_config()
         self.log_request(prompt, response_format)
         self.log_request_full(prompt, response_format)
@@ -1006,7 +1094,8 @@ class QwenProvider(LLMProvider):
 
             data = {
                 "model": self.model,
-                "messages": [{"role": "user", "content": prompt}],
+                "messages": [{"role": "user",
+                              "content": self._openai_content(prompt, images)}],
                 "stream": False,
                 "max_tokens": self.max_tokens
             }
@@ -1033,6 +1122,8 @@ class QwenProvider(LLMProvider):
 class KimiProvider(LLMProvider):
     """Kimi K2 2.5 (Moonshot AI) API provider"""
 
+    supports_vision = True  # moonshot vision-preview models accept image_url content
+
     def __init__(self, api_key: str, model: str, base_url: str = None):
         self.api_key = api_key
         self.model = model
@@ -1048,8 +1139,9 @@ class KimiProvider(LLMProvider):
     def requires_api_key(self) -> bool:
         return True
 
-    def ask(self, prompt: str, response_format: str = None) -> str:
-        """Send prompt to Kimi API via Moonshot"""
+    def ask(self, prompt: str, response_format: str = None,
+            images: Optional[List[str]] = None) -> str:
+        """Send prompt (plus optional images) to Kimi API via Moonshot"""
         self.validate_config()
         self.log_request(prompt, response_format)
         self.log_request_full(prompt, response_format)
@@ -1066,7 +1158,8 @@ class KimiProvider(LLMProvider):
 
             data = {
                 "model": self.model,
-                "messages": [{"role": "user", "content": prompt}],
+                "messages": [{"role": "user",
+                              "content": self._openai_content(prompt, images)}],
                 "stream": False
             }
 
@@ -1090,6 +1183,8 @@ class KimiProvider(LLMProvider):
 class OllamaProvider(LLMProvider):
     """Ollama local LLM API provider (OpenAI-compatible /v1 endpoint)"""
 
+    supports_vision = True  # llava / llama3-vision / qwen2-vl via the images field
+
     default_thinking_format = "openai"
 
     def __init__(self, api_key: str, model: str, base_url: str = None):
@@ -1107,8 +1202,9 @@ class OllamaProvider(LLMProvider):
     def requires_api_key(self) -> bool:
         return False  # Ollama does NOT require API key!
 
-    def ask(self, prompt: str, response_format: str = None) -> str:
-        """Send prompt to Ollama API (OpenAI-compatible /v1 endpoint)"""
+    def ask(self, prompt: str, response_format: str = None,
+            images: Optional[List[str]] = None) -> str:
+        """Send prompt (plus optional images) to Ollama API"""
         self.validate_config()
         self.log_request(prompt, response_format)
         self.log_request_full(prompt, response_format)
@@ -1121,9 +1217,14 @@ class OllamaProvider(LLMProvider):
             url = f"{self.base_url}/v1/chat/completions"
             headers = {"Content-Type": "application/json"}
 
+            # Vision models take the images as raw base64 on the message
+            message: Dict[str, Any] = {"role": "user", "content": prompt}
+            if images:
+                message["images"] = [self._split_data_url(du)[1] for du in images]
+
             data = {
                 "model": self.model,
-                "messages": [{"role": "user", "content": prompt}],
+                "messages": [message],
                 "stream": False
             }
 
@@ -1147,6 +1248,8 @@ class OllamaProvider(LLMProvider):
 class LMStudioProvider(LLMProvider):
     """LM Studio local LLM API provider (OpenAI-compatible)"""
 
+    supports_vision = True  # vision models (Qwen2-VL, llava...) accept image_url data URLs
+
     default_thinking_format = "openai"
 
 
@@ -1165,8 +1268,9 @@ class LMStudioProvider(LLMProvider):
     def requires_api_key(self) -> bool:
         return False  # LM Studio does NOT require API key!
 
-    def ask(self, prompt: str, response_format: str = None) -> str:
-        """Send prompt to LM Studio API"""
+    def ask(self, prompt: str, response_format: str = None,
+            images: Optional[List[str]] = None) -> str:
+        """Send prompt (plus optional images) to LM Studio API"""
         self.validate_config()
         self.log_request(prompt, response_format)
         self.log_request_full(prompt, response_format)
@@ -1180,7 +1284,8 @@ class LMStudioProvider(LLMProvider):
 
             data = {
                 "model": self.model,
-                "messages": [{"role": "user", "content": prompt}],
+                "messages": [{"role": "user",
+                              "content": self._openai_content(prompt, images)}],
                 "stream": False
             }
 

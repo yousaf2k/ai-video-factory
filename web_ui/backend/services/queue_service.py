@@ -7,7 +7,7 @@ import os
 import statistics
 import threading
 from datetime import datetime
-from typing import List, Optional, Dict, Set
+from typing import List, Optional, Dict, Set, Tuple
 from pathlib import Path
 import uuid
 import logging
@@ -91,6 +91,10 @@ class QueueService:
         # Past generation durations per ETA category (seconds), used for the
         # queue ETA estimate. Persisted alongside the queue.
         self._generation_history: Dict[str, List[float]] = {}
+
+        # Why ComfyUI items are not starting, published by the queue processor
+        # (see set_comfyui_wait) and surfaced as a banner in the Queue UI
+        self._comfyui_wait: Optional[Dict] = None
 
         # Persistence
         if persistence_path is None:
@@ -611,6 +615,7 @@ class QueueService:
                     # render is error state in ComfyUI history, and re-attaching
                     # to it would instantly fail the item again
                     item.comfyui_prompt_id = None
+                    item.comfyui_server_id = None
 
                     manager.broadcast_sync('global', {
                         'type': 'queue.item_requeued',
@@ -803,18 +808,30 @@ class QueueService:
             return getattr(config, 'TTS_METHOD', 'local')
         if gt == GenerationType.MUSIC:
             return item.music_mode or getattr(config, 'MUSIC_GENERATION_MODE', 'comfyui')
+        if gt == GenerationType.SOUNDFX:
+            return 'comfyui'  # sound FX only ever render on ComfyUI
         return 'other'
+
+    def set_comfyui_wait(self, info: Optional[Dict]) -> None:
+        """Publish why ComfyUI items are waiting — {"count", "reason"} from the
+        queue processor, or None once they flow again. Only a change is
+        broadcast (the processor calls this on every pass)."""
+        with self._queue_lock:
+            if self._comfyui_wait == info:
+                return
+            self._comfyui_wait = info
+        self._broadcast_statistics()
 
     def get_eta(self) -> QueueEta:
         """Estimate the time to finish all queued+active items.
 
         Per item, uses the median of recorded durations for its category
-        (active items scaled by their remaining progress fraction). Durations
-        are then grouped per engine and simulated through that engine's
-        concurrency slots (greedy longest-first assignment), because the queue
-        processor runs items in parallel per engine — a plain sum would
-        overestimate whenever concurrency > 1, and a plain division would
-        underestimate small batches.
+        (active items scaled by their remaining progress fraction). Other
+        engines are then simulated through their concurrency slots (greedy
+        longest-first assignment) and ComfyUI items through the server pool
+        (_comfyui_wall_time), because the queue processor runs items in
+        parallel — a plain sum would overestimate whenever concurrency > 1,
+        and a plain division would underestimate small batches.
         """
         with self._queue_lock:
             medians = {
@@ -823,6 +840,7 @@ class QueueService:
             }
 
             engine_durations: Dict[str, List[float]] = {}
+            comfyui_durations: List[Tuple[Optional[str], float]] = []
             breakdown_acc: Dict[str, Dict] = {}
             unestimated = 0
 
@@ -840,7 +858,12 @@ class QueueService:
                 else:
                     seconds = median
                 engine = self._item_engine(item)
-                engine_durations.setdefault(engine, []).append(seconds)
+                if engine == 'comfyui':
+                    from core import comfyui_servers
+                    comfyui_durations.append(
+                        (comfyui_servers.asset_type_for(item.generation_type), seconds))
+                else:
+                    engine_durations.setdefault(engine, []).append(seconds)
                 acc = breakdown_acc.setdefault(category, {"count": 0, "seconds": 0.0})
                 acc["count"] += 1
                 acc["seconds"] += seconds
@@ -848,7 +871,7 @@ class QueueService:
         import config
         limits = getattr(config, 'CONCURRENT_GENERATION_LIMITS', {}) or {}
         default_limit = limits.get('default', getattr(config, 'CONCURRENT_GENERATION_LIMIT', 1))
-        total = 0.0
+        total = self._comfyui_wall_time(comfyui_durations)
         for engine, durations in engine_durations.items():
             limit = max(1, int(limits.get(engine, default_limit) or 1))
             total += self._engine_wall_time(durations, limit)
@@ -884,6 +907,37 @@ class QueueService:
         for duration in sorted(durations, reverse=True):
             heapq.heapreplace(slots, slots[0] + duration)
         return max(slots)
+
+    @staticmethod
+    def _comfyui_wall_time(durations: List[Tuple[Optional[str], float]]) -> float:
+        """Simulate ComfyUI items across the server pool: every enabled server
+        offers max_concurrent slots, and an item can run on any server allowed
+        to generate its asset type. Longest items go first, each onto the
+        eligible slot that frees earliest. Items no enabled server can render
+        (asset type unchecked everywhere) are summed separately — they are
+        stuck until the configuration changes."""
+        if not durations:
+            return 0.0
+        from core import comfyui_servers
+
+        # One (frees_at, slot, server) entry per concurrency slot of every
+        # enabled server
+        slots = []
+        for server in comfyui_servers.load_servers():
+            if server.enabled:
+                for _ in range(max(1, server.max_concurrent)):
+                    slots.append((0.0, len(slots), server))
+
+        stuck = 0.0
+        for asset_type, seconds in sorted(durations, key=lambda d: d[1], reverse=True):
+            eligible = [slot for slot in slots if slot[2].handles(asset_type)]
+            if not eligible:
+                stuck += seconds
+                continue
+            free_at, index, server = min(eligible, key=lambda slot: slot[0])
+            slots.remove((free_at, index, server))
+            slots.append((free_at + seconds, index, server))
+        return max([slot[0] for slot in slots] + [stuck])
 
     def get_statistics(self) -> QueueStatistics:
         """
@@ -939,6 +993,9 @@ class QueueService:
 
             stats.update(type_counts)
             stats['total_projects'] = len(projects)
+
+            # Why ComfyUI items are not starting (None when they flow)
+            stats['comfyui_wait'] = self._comfyui_wait
 
             # ETA for the pending queue; None when nothing is queued/active
             if stats['queued'] or stats['active']:

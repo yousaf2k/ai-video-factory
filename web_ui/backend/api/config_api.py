@@ -3,7 +3,7 @@ Configuration API endpoints
 """
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, BeforeValidator
-from typing import Annotated, Optional
+from typing import Annotated, Optional, Any
 import sys
 import os
 import re
@@ -449,15 +449,7 @@ async def update_config(request: UpdateConfigRequest):
             attr_updates[attr] = coerced
 
         if env_updates:
-            env_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../.env"))
-            update_env_config(env_updates, env_path=env_path)
-
-            # Reload config in the current process and environment for subprocesses
-            for attr, value in attr_updates.items():
-                if hasattr(config, attr):
-                    setattr(config, attr, value)
-            for env_key, env_value in env_updates.items():
-                os.environ[env_key] = env_value
+            apply_env_updates(env_updates, attr_updates)
 
         return {"status": "success", "message": "Configuration updated. Restart may be required for some changes."}
 
@@ -467,6 +459,46 @@ async def update_config(request: UpdateConfigRequest):
             status_code=500,
             detail=f"Failed to update config: {str(e)}"
         )
+
+
+# Engine concurrency limits live inside the CONCURRENT_GENERATION_LIMITS dict
+# rather than as module attributes: which engines each env key drives, so a
+# change applies live.
+_ENGINE_LIMIT_KEYS: Dict[str, Tuple[str, ...]] = {
+    "CONCURRENT_COMFYUI_LIMIT": ("comfyui",),
+    "CONCURRENT_GEMINI_LIMIT": ("gemini",),
+    "CONCURRENT_GEMINIWEB_LIMIT": ("geminiweb", "flow"),
+    "CONCURRENT_DEFAULT_LIMIT": ("default",),
+}
+
+
+def apply_env_updates(env_updates: Dict[str, str], attr_updates: Dict[str, Any]) -> None:
+    """Persist env-backed settings to .env and apply them live: the config
+    module and os.environ (so subprocesses see them too). Only attributes the
+    config module actually exposes are set; the engine concurrency limits are
+    updated inside their dict. Used by the Configuration page and by the
+    ComfyUI servers API (the default server's URL / directories / concurrency
+    are .env settings)."""
+    if not env_updates:
+        return
+
+    import config
+
+    env_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../.env"))
+    update_env_config(env_updates, env_path=env_path)
+
+    for attr, value in attr_updates.items():
+        if hasattr(config, attr):
+            setattr(config, attr, value)
+    for env_key, env_value in env_updates.items():
+        os.environ[env_key] = env_value
+        limits = getattr(config, "CONCURRENT_GENERATION_LIMITS", None)
+        for engine in _ENGINE_LIMIT_KEYS.get(env_key, ()):
+            if isinstance(limits, dict):
+                try:
+                    limits[engine] = int(float(env_value))
+                except (TypeError, ValueError):
+                    pass
 
 
 # provider -> (model attr, api-key attr or None for local, base-url attr).

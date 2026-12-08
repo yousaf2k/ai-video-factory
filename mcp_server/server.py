@@ -118,6 +118,10 @@ class MCPServer:
                 result = self._loop.run_until_complete(tool.handler(arguments))
             else:
                 result = tool.handler(arguments)
+            if isinstance(result, dict):
+                # Image bytes travel through the agent engine only — MCP text
+                # results carry a note instead of megabytes of base64
+                result.pop("image", None)
             text = result if isinstance(result, str) else json.dumps(
                 result, ensure_ascii=False, default=str)
             self.reply(req_id, {"content": [{"type": "text", "text": text}],

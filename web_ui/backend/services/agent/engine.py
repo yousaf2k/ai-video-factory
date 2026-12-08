@@ -263,6 +263,9 @@ Rules:
 - Call tools to fetch facts before acting (e.g. get_shot before update_shot). Never invent shot ids, scene ids or file paths — look them up.
 - NEVER analyze, compare, quote or edit shot/story/scene content you have not read with a tool in this conversation. The project context summary is an INDEX ONLY (no prompt text) — full text comes only from get_shot / get_story. If you haven't fetched it, you don't know it: fetch, never guess.
 - One tool call per reply. After each call you receive its result and may call another tool.
+- To actually SEE an image (check its content, quality, characters, watermarks...), call
+view_image with its path/shot — never judge an image you have not viewed. After a view_image
+call the image is attached to this conversation, so describe or analyze it in your next reply.
 - When you have the answer or finished the requested change, reply with plain text for the user (no tool_call block). Keep it concise; use markdown.
 - If the user reports something is wrong (e.g. "shot 4's character is doing the wrong action"), inspect the actual data first, explain what you found, fix it with the appropriate tool, then optionally queue regeneration — and say exactly what you changed.
 - Generation tools (images/videos/SFX) are queued, not instant: tell the user generation started and where to watch progress (Queue page).
@@ -450,6 +453,7 @@ class AgentEngine:
         skills = self.skills.list_skills()
         system_prompt = self._system_prompt(
             [t.to_schema() for t in builtin.values()], mcp_tools, skills, project_id, cfg)
+        supports_vision = getattr(provider, "supports_vision", False)
 
         steps: List[Dict[str, Any]] = []
         final_answer: Optional[str] = None
@@ -471,7 +475,26 @@ class AgentEngine:
                 emit({"type": "llm_start", "iteration": iteration,
                       "provider": provider_name, "model": model_label})
                 started = time.monotonic()
-                response = await asyncio.to_thread(provider.ask, prompt)
+                # Images viewed this turn travel beside the text prompt; older
+                # turns keep only their transcript note (see _persistable)
+                turn_images = self._collect_images(transcript[base_len:])
+                try:
+                    if turn_images and supports_vision:
+                        response = await asyncio.to_thread(
+                            provider.ask, prompt, None, turn_images)
+                    else:
+                        response = await asyncio.to_thread(provider.ask, prompt)
+                except Exception as ask_exc:  # noqa: BLE001
+                    if not (turn_images and supports_vision):
+                        raise
+                    # A vision model that rejects the request (image too big,
+                    # model without vision...) answers without the images
+                    # rather than losing the whole run
+                    logger.warning(f"Agent ask with images failed, retrying text-only: {ask_exc}")
+                    transcript.append({"role": "system", "content": (
+                        "The image could not be sent to the model "
+                        f"({str(ask_exc)[:200]}) — continue from the text only.")})
+                    response = await asyncio.to_thread(provider.ask, prompt)
                 thinking_ms = int((time.monotonic() - started) * 1000)
                 response = (response or "").strip()
                 if not response:
@@ -492,8 +515,15 @@ class AgentEngine:
                 emit({"type": "tool_start", "tool": tool_name, "arguments": arguments,
                       "narration": narration})
                 started = time.monotonic()
-                result = await self._dispatch(tool_name, arguments, cfg, mcp_by_name, mcp_servers)
+                result = await self._dispatch(tool_name, arguments, cfg, mcp_by_name,
+                                              mcp_servers, include_images=True)
                 duration_ms = int((time.monotonic() - started) * 1000)
+                # A view_image result carries the actual image bytes — they
+                # travel to the model through the transcript, never through the
+                # text result, the UI events or the persisted conversation.
+                image_payload = None
+                if isinstance(result.get("result"), dict):
+                    image_payload = result["result"].pop("image", None)
                 emit({"type": "tool_result", "tool": tool_name, "ok": result.get("ok"),
                       "result": result.get("result") if result.get("ok") else result.get("error"),
                       "duration_ms": duration_ms})
@@ -513,6 +543,19 @@ class AgentEngine:
                     "content": self._stringify_result(result),
                     "duration_ms": duration_ms,
                 })
+                if image_payload:
+                    if supports_vision:
+                        transcript.append({
+                            "role": "image",
+                            "path": image_payload.get("path", ""),
+                            "data_url": image_payload.get("data_url", ""),
+                        })
+                    else:
+                        transcript.append({
+                            "role": "system",
+                            "content": (f"view_image: the current provider ({provider_name}) "
+                                        "cannot see images — describe it as unavailable to the user."),
+                        })
             else:
                 final_answer = (
                     "I reached my tool-call budget for this message. Here is the last "
@@ -521,19 +564,19 @@ class AgentEngine:
                 transcript.append({"role": "assistant", "content": final_answer})
         except asyncio.CancelledError:
             transcript.append({"role": "system", "content": "Generation cancelled by user."})
-            self.conversations.append_messages(conversation_id, transcript[base_len:])
+            self.conversations.append_messages(conversation_id, self._persistable(transcript[base_len:]))
             emit({"type": "error", "message": "Cancelled."})
             return {"conversation_id": conversation_id, "cancelled": True, "steps": steps}
         except Exception as exc:  # noqa: BLE001
             logger.exception("Agent loop failed")
             transcript.append({"role": "assistant", "content": f"Agent error: {exc}"})
             emit({"type": "error", "message": str(exc)})
-            self.conversations.append_messages(conversation_id, transcript[base_len:])
+            self.conversations.append_messages(conversation_id, self._persistable(transcript[base_len:]))
             return {"conversation_id": conversation_id, "error": str(exc), "steps": steps}
 
         if project_id and conversation.get("project_id") != project_id:
             self.conversations.update(conversation_id, project_id=project_id)
-        self.conversations.append_messages(conversation_id, transcript[base_len:])
+        self.conversations.append_messages(conversation_id, self._persistable(transcript[base_len:]))
         if last_usage:
             self.conversations.update(conversation_id, context_usage=last_usage)
         emit({"type": "final", "content": final_answer or ""})
@@ -547,7 +590,8 @@ class AgentEngine:
 
     # ------------------------------------------------------------- dispatch
     async def _dispatch(self, tool_name: str, arguments: Dict[str, Any], cfg: dict,
-                        mcp_by_name: Dict[str, Dict[str, Any]], mcp_servers: Dict[str, dict]) -> Dict[str, Any]:
+                        mcp_by_name: Dict[str, Dict[str, Any]], mcp_servers: Dict[str, dict],
+                        include_images: bool = False) -> Dict[str, Any]:
         if tool_name in mcp_by_name:
             meta = mcp_by_name[tool_name]
             try:
@@ -560,9 +604,30 @@ class AgentEngine:
             except Exception as exc:  # noqa: BLE001
                 return {"ok": False, "tool": tool_name, "error": f"MCP call failed: {exc}"}
         from web_ui.backend.services.agent.registry import execute_tool
-        return await execute_tool(tool_name, arguments, cfg)
+        return await execute_tool(tool_name, arguments, cfg, include_images=include_images)
 
     # -------------------------------------------------------------- helpers
+    @staticmethod
+    def _collect_images(turn: List[Dict[str, Any]]) -> List[str]:
+        """Data URLs of the images viewed in this turn, newest last, capped —
+        only they travel with the next prompt (config.AGENT_VISION_MAX_IMAGES)."""
+        urls = [m.get("data_url") for m in turn
+                if m.get("role") == "image" and m.get("data_url")]
+        limit = max(1, int(getattr(config, "AGENT_VISION_MAX_IMAGES", 4) or 4))
+        return urls[-limit:]
+
+    @staticmethod
+    def _persistable(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Copy of a transcript safe to store: image bytes become a note (the
+        model saw them during the run; later turns only need the fact)."""
+        out = []
+        for msg in messages:
+            if msg.get("role") == "image":
+                out.append({"role": "system",
+                            "content": f"[viewed image: {msg.get('path', '?')}]"})
+            else:
+                out.append(msg)
+        return out
     @staticmethod
     def _stringify_result(result: Dict[str, Any]) -> str:
         if not result.get("ok"):
@@ -596,6 +661,9 @@ class AgentEngine:
             elif role == "tool_result":
                 status = "ok" if msg.get("ok") else "FAILED"
                 parts.append(f"TOOL RESULT ({msg.get('tool')}, {status}):\n{msg.get('content', '')}")
+            elif role == "image":
+                parts.append(f"[IMAGE ATTACHED: {msg.get('path', '?')} — "
+                             "it is visible to you; describe/analyze it when relevant]")
             elif role == "system":
                 parts.append(f"System: {msg.get('content', '')}")
         parts.append("Assistant:")

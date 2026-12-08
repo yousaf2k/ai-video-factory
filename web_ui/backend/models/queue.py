@@ -91,6 +91,7 @@ class QueueItem(BaseModel):
 
     # Tracking for deep resume
     comfyui_prompt_id: Optional[str] = Field(None, description="ComfyUI prompt ID for resuming active tasks")
+    comfyui_server_id: Optional[str] = Field(None, description="ComfyUI server the item was routed to (routing, deep resume, targeted cancel)")
 
     # Project metadata for display
     project_title: Optional[str] = Field(None, description="Project title")
@@ -118,6 +119,12 @@ class QueueEta(BaseModel):
     breakdown: List[QueueEtaBreakdown] = Field(default_factory=list, description="Per-category breakdown")
 
 
+class ComfyuiWaitInfo(BaseModel):
+    """Why ComfyUI queue items are not starting (shown as a banner in the Queue UI)"""
+    count: int = Field(..., description="Queued ComfyUI items currently without a server")
+    reason: str = Field(..., description="Human-readable cause: no server configured, all offline, or all busy")
+
+
 class QueueStatistics(BaseModel):
     """Aggregated queue statistics"""
     total: int = Field(..., description="Total items in queue")
@@ -140,6 +147,9 @@ class QueueStatistics(BaseModel):
 
     # ETA for the pending queue (None when nothing is queued/active)
     eta: Optional[QueueEta] = Field(default=None, description="Estimated time to complete the pending queue")
+
+    # Set by the queue processor when ComfyUI items cannot start
+    comfyui_wait: Optional[ComfyuiWaitInfo] = Field(default=None, description="Why ComfyUI items are waiting (None when they flow)")
 
     class Config:
         use_enum_values = False

@@ -36,17 +36,7 @@ ELEVENLABS_API_KEY = "your_api_key_here"
 
 ## Available Voices
 
-List all available voices in your ElevenLabs account:
-
-```bash
-python core/main.py --list-voices
-```
-
-Or use the narration generator directly:
-
-```bash
-python core/narration_generator.py --list-voices
-```
+Configure your TTS voice in the web UI **Settings**. The available voices are those defined in your ElevenLabs account.
 
 ## Popular ElevenLabs Voices
 
@@ -62,20 +52,12 @@ python core/narration_generator.py --list-voices
 
 ### Basic Narration with ElevenLabs
 
-```bash
-python core/main.py --idea "Nature documentary" \
-  --narration-director professional \
-  --tts-method elevenlabs \
-  --tts-voice "Rachel"
-```
+1. In the web UI **Settings**, set the TTS method to **elevenlabs** and pick a voice (e.g. **Rachel**)
+2. Generate narration for your project from the project page — the audio files land in the project's `narration/` directory
 
-### Using Voice ID Directly
+### Using a Voice ID Directly
 
-```bash
-python core/main.py --idea "Tutorial" \
-  --tts-method elevenlabs \
-  --tts-voice "21m00Tcm4TlvDq8ikWAM"  # Rachel's ID
-```
+Enter the voice ID in the TTS voice setting instead of the name, e.g. `21m00Tcm4TlvDq8ikWAM` (Rachel's ID).
 
 ### Adjust Voice Settings
 
@@ -149,7 +131,7 @@ Check your quota at: https://elevenlabs.io/app/settings
 [ERROR] Could not find voice 'VoiceName'
 ```
 
-**Solution**: Use `--list-voices` to see available voices in your account.
+**Solution**: Check the voice name/ID against the voices configured in your ElevenLabs account (see **Settings** → TTS).
 
 ### Requests Library Missing
 
@@ -163,20 +145,16 @@ Check your quota at: https://elevenlabs.io/app/settings
 
 ### Custom Voice Settings Per Project
 
-```bash
-# Professional narration
-python core/main.py --idea "Corporate video" \
-  --tts-method elevenlabs \
-  --tts-voice "Rachel" \
-  && export ELEVENLABS_STABILITY=0.8 \
-  && export ELEVENLABS_SIMILARITY=0.9
+Tune the delivery by editing `ELEVENLABS_STABILITY` / `ELEVENLABS_SIMILARITY` in `config.py` (or the corresponding environment variables) before generating narration:
 
-# Dynamic narration
-python core/main.py --idea "Action movie trailer" \
-  --tts-method elevenlabs \
-  --tts-voice "Clyde" \
-  && export ELEVENLABS_STABILITY=0.3 \
-  && export ELEVENLABS_SIMILARITY=0.6
+```python
+# Steady, professional delivery
+ELEVENLABS_STABILITY = 0.8
+ELEVENLABS_SIMILARITY = 0.9
+
+# Dynamic, energetic delivery
+ELEVENLABS_STABILITY = 0.3
+ELEVENLABS_SIMILARITY = 0.6
 ```
 
 ## Comparison: ElevenLabs vs Alternatives

@@ -16,43 +16,34 @@ The ASMR Glass Cutting project type generates cinematic ASMR videos of glass scu
 
 ## Usage Examples
 
+Enter these idea texts in the new-project dialog with the `asmr/asmr_glass_cutting`
+story director selected (see [Web UI Usage](#web-ui-usage) below).
+
 ### Specific Objects
 
-```bash
-python core/main.py \
-  --idea "create videos of strawberry, apple, and tomato" \
-  --story-director asmr/asmr_glass_cutting
-```
+> create videos of strawberry, apple, and tomato
 
 **Output**: 3 shots (one per object)
 
 ### Category Expansion
 
-```bash
-python core/main.py \
-  --idea "tropical fruits" \
-  --story-director asmr/asmr_glass_cutting
-```
+> tropical fruits
 
 **Output**: 5-10 shots (director expands the category)
 
 ### Mixed Input
 
-```bash
-python core/main.py \
-  --idea "make ASMR videos for summer fruits like watermelon and mango" \
-  --story-director asmr/asmr_glass_cutting
-```
+> make ASMR videos for summer fruits like watermelon and mango
 
 **Output**: 5-10 shots including mentioned fruits
 
-## Parameters
+## New-Project Dialog Settings
 
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| `--shot-length` | 5 | Duration per shot in seconds |
-| `--aspect-ratio` | 16:9 | Video aspect ratio (16:9, 9:16, 1:1, etc.) |
-| `--story-director` | asmr/asmr_glass_cutting | Director to use for generation |
+| Setting | Default | Description |
+|---------|---------|-------------|
+| Shot duration | 5 | Duration per shot in seconds |
+| Aspect ratio | 16:9 | Video aspect ratio (16:9, 9:16, 1:1, etc.) |
+| Story director | asmr/asmr_glass_cutting | Director to use for generation |
 
 ## Input Tips
 
@@ -105,10 +96,11 @@ All generated prompts follow the glass sculpture style:
 ## Web UI Usage
 
 1. Create a new project
-2. Select director: `asmr/asmr_glass_cutting`
+2. Select story director: `asmr/asmr_glass_cutting`
 3. Enter your idea: "create videos of tropical fruits"
-4. Click "Generate Story"
-5. Review shots and proceed to image/video generation
+4. Set the shot duration / aspect ratio if you want something other than the defaults
+5. Click "Generate Story"
+6. Review shots and proceed to image/video generation
 
 ## Troubleshooting
 
@@ -127,27 +119,21 @@ All generated prompts follow the glass sculpture style:
 ## Examples Gallery
 
 ### Red Fruits
-```bash
-python core/main.py \
-  --idea "red fruits" \
-  --story-director asmr/asmr_glass_cutting
-```
+
+> red fruits
+
 Generates: Strawberry, Apple, Tomato, Cherry, Raspberry, Watermelon, etc.
 
 ### Tropical Fruits
-```bash
-python core/main.py \
-  --idea "tropical fruits" \
-  --story-director asmr/asmr_glass_cutting
-```
+
+> tropical fruits
+
 Generates: Mango, Pineapple, Papaya, Coconut, Guava, etc.
 
 ### Common Vegetables
-```bash
-python core/main.py \
-  --idea "common salad vegetables" \
-  --story-director asmr/asmr_glass_cutting
-```
+
+> common salad vegetables
+
 Generates: Tomato, Cucumber, Bell Pepper, Carrot, Lettuce, etc.
 
 ---

@@ -590,24 +590,6 @@ class DirectorLoader:
             'available_directors': self.list_directors(director_type)
         }
 
-    def print_all_directors(self):
-        """Print a summary of all available directors."""
-        print("\n" + "="*60)
-        print("AVAILABLE DIRECTORS")
-        print("="*60)
-
-        for director_type in DIRECTOR_TYPES.keys():
-            directors = self.list_directors(director_type)
-            print(f"\n{director_type.upper()}: {DIRECTOR_TYPES[director_type]}")
-            if directors:
-                for director in directors:
-                    marker = " [DEFAULT]" if director == "default" else ""
-                    print(f"  - {director}{marker}")
-            else:
-                print(f"  (no directors found)")
-
-        print("\n" + "="*60)
-
 
 # Global director loader instance
 _director_loader = None
@@ -650,7 +632,7 @@ def list_directors() -> list:
     """
     loader = get_director_loader()
     all_directors = []
-    
+
     for director_type in DIRECTOR_TYPES.keys():
         directors = loader.list_directors(director_type)
         for director_id in directors:
@@ -659,18 +641,5 @@ def list_directors() -> list:
                 "name": director_id.replace('_', ' ').title(),
                 "type": director_type
             })
-            
+
     return all_directors
-
-
-if __name__ == "__main__":
-    # Test: list all available directors
-    loader = DirectorLoader()
-    loader.print_all_directors()
-
-    # Test: load a prompt
-    print("\n" + "="*60)
-    print("EXAMPLE: Loading story/default director")
-    print("="*60)
-    prompt = loader.format_prompt("story", "A cat dancing in the rain")
-    print(prompt[:500] + "..." if len(prompt) > 500 else prompt)

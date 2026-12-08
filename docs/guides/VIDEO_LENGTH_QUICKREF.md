@@ -1,45 +1,40 @@
 # Video Length Quick Reference
 
 > 📚 [Docs Index](../DOCS_INDEX.md) › Guides › Video Length Quick Reference
-## Prompts You'll See
+## Where to Set It
 
-When running `python core/main.py`:
+In the **new-project dialog** in the web UI, fill in:
 
-```
-==================================================================
-VIDEO CONFIGURATION
-==================================================================
-
-Enter total video length in seconds (or press Enter for default based on story):
-```
+- **Total video length** (in seconds) — leave empty to let the story decide
+- **Shot length** (in seconds) — defaults to 5s
 
 ## Quick Examples
 
 ### "I want a 1-minute video"
 ```
-Enter total video length: 60
-Enter length per shot: 5
+Total video length: 60
+Shot length: 5
 → Result: 12 shots × 5s = 60 seconds
 ```
 
 ### "I want a 30-second video"
 ```
-Enter total video length: 30
-Enter length per shot: 5
+Total video length: 30
+Shot length: 5
 → Result: 6 shots × 5s = 30 seconds
 ```
 
 ### "Let the story decide"
 ```
-Enter total video length: [press Enter]
-Enter length per shot: 5
+Total video length: (leave empty)
+Shot length: 5
 → Result: Story determines shot count (usually 5-10 shots)
 ```
 
 ### "I want 10-second shots"
 ```
-Enter total video length: [press Enter]
-Enter length per shot: 10
+Total video length: (leave empty)
+Shot length: 10
 → Result: Each shot is 10 seconds
 ```
 
@@ -69,16 +64,16 @@ Edit `config.py` to change defaults:
 
 ```python
 DEFAULT_SHOT_LENGTH = 5.0  # Seconds per shot
-VIDEO_FPS = 24            # Framerate
+VIDEO_FPS = 16            # Framerate
 TARGET_VIDEO_LENGTH = None # Or set to 60.0 for 60 seconds
 ```
 
 ## Pro Tips
 
-💡 **Start with default** - Press Enter twice for automatic settings
+💡 **Start with default** - Leave both fields empty for automatic settings
 💡 **Shorter shots** = More dynamic, more images needed
 💡 **Longer shots** = More cinematic, faster to render
-💡 **Check project** - View saved settings: `python projects.py view <id>`
+💡 **Check project** - View saved settings on the project page in the web UI
 
 ## Need More Details?
 

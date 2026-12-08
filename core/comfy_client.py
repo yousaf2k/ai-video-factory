@@ -1,9 +1,14 @@
 import requests
 import uuid
 import time
+import shutil
+import re
 import config
 import os
+from urllib.parse import quote, urlparse
 from core.logger_config import get_logger
+from core import comfyui_servers
+from core.comfyui_servers import ComfyUIServer, current_server
 
 # Use a project to pool TCP connections and prevent socket exhaustion (WinError 10055)
 http_session = requests.Session()
@@ -17,48 +22,107 @@ CLIENT_ID = str(uuid.uuid4())
 # Get logger for ComfyUI API operations
 logger = get_logger(__name__)
 
-# Cache for ComfyUI output directory
-_comfy_output_dir = None
+# Resolved directories per server (see _cache_key). The registry may hold
+# several ComfyUI instances, each with its own input/output directories; the
+# active one is the server bound for the current task (comfyui_servers).
+_output_dir_cache = {}
+_input_dir_cache = {}
 
-# Cache for ComfyUI input directory
-_comfy_input_dir = None
+# Files fetched from a remote server's /view endpoint live this long in the
+# download cache (callers copy what they need into the project folder)
+DOWNLOAD_CACHE_MAX_AGE = 2 * 3600
 
 
+def current_url() -> str:
+    """Base URL (no trailing slash) of the server the current task talks to."""
+    return current_server().url
 
-def is_comfyui_running():
-    """Check if ComfyUI is currently running and accessible."""
+
+def _cache_key(server: ComfyUIServer) -> str:
+    """Identity a server's directory resolution is cached under. Editing the
+    URL or a configured directory yields a new key, so it is re-resolved."""
+    return f"{server.id}|{server.url}|{server.output_dir}|{server.input_dir}"
+
+
+def _note_connection_failure(server: ComfyUIServer, exc: Exception) -> None:
+    """Take a server that just refused a connection out of rotation for a
+    while, so the queue keeps dispatching to the remaining servers."""
+    if isinstance(exc, (requests.exceptions.ConnectionError, requests.exceptions.Timeout)):
+        logger.warning(f"ComfyUI server '{server.name}' ({server.url}) is unreachable: {exc}")
+        comfyui_servers.mark_offline(server.id)
+
+
+def is_comfyui_running(server: ComfyUIServer = None):
+    """Check if ComfyUI is currently running and accessible (the current server
+    unless one is passed)."""
     try:
-        r = http_session.get(f"{config.COMFY_URL}/system_stats", timeout=2)
+        r = http_session.get(f"{(server or current_server()).url}/system_stats", timeout=2)
         return r.status_code == 200
     except Exception:
         return False
 
 
-def get_comfyui_output_directory():
+def _stats_argv(stats: dict) -> list:
+    """Launch arguments from a /system_stats response: nested under "system"
+    on current ComfyUI builds, top level on older ones."""
+    return (stats.get("system") or {}).get("argv") or stats.get("argv") or []
+
+
+def _dir_from_argv(argv, flag):
+    """Value of a "--<flag> <path>" launch argument in ComfyUI's argv list."""
+    for i, arg in enumerate(argv):
+        if arg == flag and i + 1 < len(argv):
+            return argv[i + 1]
+    return None
+
+
+def _is_local_host(url: str) -> bool:
+    """True for a server running on this machine (loopback address). Anything
+    else may be on another computer, so this machine's ComfyUI install paths
+    must not be assumed for it — a path that exists here says nothing about the
+    server. Non-loopback servers use explicitly configured directories, or
+    transfer files over HTTP."""
+    host = (urlparse(url).hostname or "").lower()
+    return host in ("localhost", "::1", "") or host.startswith("127.")
+
+
+def get_comfyui_output_directory(server: ComfyUIServer = None):
     """
-    Get ComfyUI's actual output directory from the API.
+    Get the local path of a server's output directory (the current server
+    unless one is passed).
+
+    An explicitly configured directory wins; otherwise it is detected from the
+    server's API or well-known install locations, and the result is cached per
+    server. For a server on another machine the path does not exist locally —
+    its outputs are then fetched over HTTP (see get_output_file_path).
 
     Returns:
-        str: Path to ComfyUI's output directory
+        str: Path to the server's output directory
     """
-    global _comfy_output_dir
+    server = server or current_server()
+    key = _cache_key(server)
+    cached = _output_dir_cache.get(key)
+    if cached:
+        return cached
 
-    if _comfy_output_dir:
-        return _comfy_output_dir
+    def _resolved(path, source):
+        _output_dir_cache[key] = path
+        logger.info(f"ComfyUI output directory ({server.name}, {source}): {path}")
+        return path
 
-    # First, check if it's manually set in config
-    if config.COMFY_OUTPUT_DIR:
-        _comfy_output_dir = os.path.normpath(config.COMFY_OUTPUT_DIR)
-        logger.info(f"ComfyUI output directory from config: {_comfy_output_dir}")
-        return _comfy_output_dir
+    # First, check if it's manually set for this server
+    if server.output_dir:
+        return _resolved(os.path.normpath(server.output_dir), "config")
 
-    logger.info("Attempting to detect ComfyUI output directory from API...")
+    base_url = server.url
+    reachable = False  # the server answered at least one API call
 
     try:
         # Try to get ComfyUI settings - this includes path information
-        r = http_session.get(f"{config.COMFY_URL}/settings", timeout=5)
+        r = http_session.get(f"{base_url}/settings", timeout=5)
 
         if r.status_code == 200:
+            reachable = True
             settings = r.json()
             logger.debug(f"ComfyUI settings response keys: {list(settings.keys())}")
 
@@ -69,152 +133,194 @@ def get_comfyui_output_directory():
             # The key might vary depending on ComfyUI version
             possible_keys = ['output_directory', 'outputDir', 'output_dir', 'path_output']
 
-            for key in possible_keys:
-                if key in settings:
-                    _comfy_output_dir = settings[key]
-                    logger.info(f"ComfyUI output directory from API ({key}): {_comfy_output_dir}")
-                    return _comfy_output_dir
+            for key_name in possible_keys:
+                if key_name in settings:
+                    return _resolved(settings[key_name], f"settings API {key_name}")
 
     except Exception as e:
         logger.warning(f"Could not get ComfyUI settings from API: {e}")
 
     try:
-        # Alternative: Try the system_stats endpoint
-        r = http_session.get(f"{config.COMFY_URL}/system_stats", timeout=5)
+        # Alternative: system_stats - a "--output-directory" launch argument,
+        # or (custom builds) a paths block
+        r = http_session.get(f"{base_url}/system_stats", timeout=5)
 
         if r.status_code == 200:
+            reachable = True
             stats = r.json()
             logger.debug(f"ComfyUI system_stats response: {stats}")
 
-            # Look for path information in various possible fields
-            if 'paths' in stats:
-                paths = stats['paths']
-                logger.debug(f"ComfyUI paths: {paths}")
-                if 'output' in paths:
-                    _comfy_output_dir = paths['output']
-                    logger.info(f"ComfyUI output directory from system_stats: {_comfy_output_dir}")
-                    return _comfy_output_dir
+            path = _dir_from_argv(_stats_argv(stats), '--output-directory') \
+                or (stats.get('paths') or {}).get('output')
+            if path:
+                return _resolved(path, "system_stats")
 
     except Exception as e:
         logger.warning(f"Could not get ComfyUI system_stats from API: {e}")
 
     try:
         # Another approach: Check the extension settings
-        r = http_session.get(f"{config.COMFY_URL}/extension_manager", timeout=5)
+        r = http_session.get(f"{base_url}/extension_manager", timeout=5)
 
         if r.status_code == 200:
+            reachable = True
             ext_data = r.json()
             logger.debug(f"ComfyUI extension_manager response: {ext_data}")
             # Some ComfyUI versions include paths in extension manager data
             if 'ComfyUI' in ext_data and 'path' in ext_data['ComfyUI']:
                 comfy_path = ext_data['ComfyUI']['path']
-                _comfy_output_dir = os.path.join(comfy_path, "output")
-                logger.info(f"ComfyUI output directory from extension manager: {_comfy_output_dir}")
-                return _comfy_output_dir
+                return _resolved(os.path.join(comfy_path, "output"), "extension manager")
 
     except Exception as e:
         logger.warning(f"Could not get ComfyUI extension manager info: {e}")
 
-    # Fallback: try to detect from COMFY_URL and known locations
-    # If ComfyUI is at http://127.0.0.1:8188, it might be installed in various locations
-    possible_paths = [
-        "C:/ComfyUI/output",  # Common Windows install
-        "D:/ComfyUI/output",  # Alternative Windows drive
-        os.path.expanduser("~/ComfyUI/output"),  # User home
-        "/ComfyUI/output",  # Linux/Mac common location
-        "ComfyUI/output",  # Relative path (ComfyUI in project folder)
-    ]
+    # Fallback: well-known ComfyUI install locations — only meaningful for a
+    # server on this machine
+    if _is_local_host(base_url):
+        possible_paths = [
+            "C:/ComfyUI/output",  # Common Windows install
+            "D:/ComfyUI/output",  # Alternative Windows drive
+            "C:/ComfyUI_Portable/ComfyUI/output",  # Portable install
+            "D:/ComfyUI_Portable/ComfyUI/output",  # Portable install, D: drive
+            os.path.expanduser("~/ComfyUI/output"),  # User home
+            "/ComfyUI/output",  # Linux/Mac common location
+            "ComfyUI/output",  # Relative path (ComfyUI in project folder)
+        ]
 
-    for path in possible_paths:
-        if os.path.exists(path):
-            _comfy_output_dir = path
-            logger.info(f"ComfyUI output directory detected by file existence: {_comfy_output_dir}")
-            return _comfy_output_dir
+        for path in possible_paths:
+            if os.path.exists(path):
+                return _resolved(path, "known location")
 
-    # Last resort: use the default relative path but warn about it
-    _comfy_output_dir = "ComfyUI/output"
-    logger.error(f"Could not detect ComfyUI output directory from API or file system!")
-    logger.error(f"   Using default relative path: {_comfy_output_dir}")
-    logger.error(f"   If ComfyUI is installed elsewhere, set COMFY_OUTPUT_DIR in config.py")
-    return _comfy_output_dir
+    # Last resort: the default relative path. A server that answered but told
+    # us nothing about its paths (remote instance, custom build) keeps this
+    # answer and its outputs travel over HTTP; an unreachable one is retried.
+    if reachable:
+        _output_dir_cache[key] = "ComfyUI/output"
+        logger.warning(f"ComfyUI server '{server.name}' does not expose its output directory — "
+                       f"its outputs will be downloaded over HTTP (set its Output Directory to avoid this)")
+    else:
+        logger.error(f"Could not detect the output directory of ComfyUI server '{server.name}' ({base_url})!")
+        logger.error(f"   Using default relative path: ComfyUI/output")
+        logger.error(f"   If ComfyUI is installed elsewhere, set its Output Directory on the Configuration page")
+    return "ComfyUI/output"
 
 
-def get_comfyui_input_directory():
+def get_comfyui_input_directory(server: ComfyUIServer = None):
     """
-    Get ComfyUI's actual input directory from the config or API.
+    Get the local path of a server's input directory (the current server
+    unless one is passed).
+
+    An explicitly configured directory wins; otherwise it is detected from the
+    server's API or well-known install locations, and the result is cached per
+    server. When the path is not reachable from this machine (remote server, or
+    nothing detected), inputs are uploaded over HTTP instead.
 
     Returns:
-        str: Path to ComfyUI's input directory
+        str: Path to the server's input directory
     """
-    global _comfy_input_dir
+    server = server or current_server()
+    key = _cache_key(server)
+    cached = _input_dir_cache.get(key)
+    if cached:
+        return cached
 
-    if _comfy_input_dir:
-        return _comfy_input_dir
+    def _resolved(path, source):
+        _input_dir_cache[key] = path
+        logger.info(f"ComfyUI input directory ({server.name}, {source}): {path}")
+        return path
 
-    # First, check if it's manually set in config
-    if getattr(config, 'COMFY_INPUT_DIR', None):
-        _comfy_input_dir = os.path.normpath(config.COMFY_INPUT_DIR)
-        logger.info(f"ComfyUI input directory from config: {_comfy_input_dir}")
-        return _comfy_input_dir
+    # First, check if it's manually set for this server
+    if server.input_dir:
+        return _resolved(os.path.normpath(server.input_dir), "config")
 
-    logger.info("Attempting to detect ComfyUI input directory...")
-
-    # 1. Try to detect from API system_stats argv
+    # 1. From the API: a "--input-directory" launch argument in system_stats
+    #    argv, or (custom builds) a paths block. The path is on the server's
+    #    own machine — usable here only when it exists on this machine too
+    #    (e.g. a shared drive); otherwise inputs are uploaded over HTTP
+    #    (prepare_comfyui_input_image).
     try:
-        r = http_session.get(f"{config.COMFY_URL}/system_stats", timeout=5)
+        r = http_session.get(f"{server.url}/system_stats", timeout=5)
         if r.status_code == 200:
             stats = r.json()
-            system_info = stats.get('system', {})
-            argv = system_info.get('argv', [])
-            for i, arg in enumerate(argv):
-                if arg == '--input-directory' and i + 1 < len(argv):
-                    _comfy_input_dir = os.path.normpath(argv[i+1])
-                    logger.info(f"ComfyUI input directory from API argv: {_comfy_input_dir}")
-                    return _comfy_input_dir
-            
-            if 'paths' in stats and 'input' in stats['paths']:
-                _comfy_input_dir = os.path.normpath(stats['paths']['input'])
-                logger.info(f"ComfyUI input directory from system_stats API: {_comfy_input_dir}")
-                return _comfy_input_dir
+            path = _dir_from_argv(_stats_argv(stats), '--input-directory') \
+                or (stats.get('paths') or {}).get('input')
+            if path:
+                return _resolved(os.path.normpath(path), "system_stats")
+
     except Exception as e:
         logger.warning(f"Could not get ComfyUI settings or paths from API: {e}")
 
-    # 2. Check common standard locations first (since output directory can be redirected)
-    possible_paths = [
-        "C:/ComfyUI_Portable/ComfyUI/input",
-        "C:/ComfyUI/input",
-        "D:/ComfyUI/input",
-        os.path.expanduser("~/ComfyUI/input"),
-    ]
+    # 2. Searching this machine for an install only makes sense for a server
+    #    running on it: a folder that exists here says nothing about a remote one
+    if _is_local_host(server.url):
+        for path in ("C:/ComfyUI_Portable/ComfyUI/input", "C:/ComfyUI/input", "D:/ComfyUI/input",
+                     "D:/ComfyUI_Portable/ComfyUI/input",
+                     os.path.expanduser("~/ComfyUI/input")):
+            if os.path.exists(path):
+                return _resolved(os.path.normpath(path), "known location")
 
-    for path in possible_paths:
-        if os.path.exists(path):
-            _comfy_input_dir = os.path.normpath(path)
-            logger.info(f"ComfyUI input directory detected by file existence: {_comfy_input_dir}")
-            return _comfy_input_dir
+        # 3. Guess next to the output directory as a last resort
+        output_dir = get_comfyui_output_directory(server)
+        if output_dir:
+            guess_input_dir = os.path.join(os.path.dirname(output_dir), "input")
+            if os.path.exists(guess_input_dir):
+                return _resolved(os.path.normpath(guess_input_dir), "output dir parent")
 
-    # 3. Guess based on ComfyUI's output directory only as a last resort fallback
-    output_dir = get_comfyui_output_directory()
-    if output_dir:
-        parent_dir = os.path.dirname(output_dir)
-        guess_input_dir = os.path.join(parent_dir, "input")
-        if os.path.exists(guess_input_dir):
-            _comfy_input_dir = os.path.normpath(guess_input_dir)
-            logger.info(f"Guessed ComfyUI input directory from output dir parent: {_comfy_input_dir}")
-            return _comfy_input_dir
+        # Not cached, so detection is retried once the server is reachable
+        logger.error(f"Could not detect the input directory of ComfyUI server '{server.name}' ({server.url})!")
+        logger.error("   Inputs will be uploaded over the API — set its Input Directory to use file copies")
+    else:
+        _input_dir_cache[key] = "ComfyUI/input"
+        logger.info(f"ComfyUI server '{server.name}' is not on this machine — its inputs will be uploaded over HTTP")
+    return "ComfyUI/input"
 
-    # Last resort: use default relative path
-    _comfy_input_dir = "ComfyUI/input"
-    logger.error(f"Could not detect ComfyUI input directory! Using default: {_comfy_input_dir}")
-    return _comfy_input_dir
+
+def _upload_input_image(server: ComfyUIServer, abs_image_path: str, relative_target: str) -> str:
+    """
+    Upload a file into a server's input folder over HTTP — for servers whose
+    input directory is not reachable from this machine (remote instance, or an
+    undetected directory).
+
+    Returns:
+        str: Relative path for the LoadImage node (the untouched absolute path
+        if the upload failed)
+    """
+    filename = os.path.basename(abs_image_path)
+    # determine subfolder relative to input directory
+    subfolder_target = os.path.dirname(relative_target).replace('\\', '/')
+
+    upload_url = f"{server.url}/upload/image"
+    logger.info(f"Uploading input to '{server.name}' at {upload_url} (subfolder: {subfolder_target})...")
+    try:
+        with open(abs_image_path, 'rb') as f:
+            r = http_session.post(
+                upload_url,
+                files={"image": (filename, f, "image/png")},
+                data={"subfolder": subfolder_target, "type": "input"},
+                timeout=15
+            )
+        if r.status_code == 200:
+            resp = r.json()
+            uploaded_name = resp.get('name', filename)
+            uploaded_subfolder = resp.get('subfolder', subfolder_target)
+            if uploaded_subfolder:
+                return f"{uploaded_subfolder}/{uploaded_name}".replace('\\', '/')
+            return uploaded_name
+        logger.error(f"ComfyUI upload failed with status {r.status_code}: {r.text[:200]}")
+    except Exception as upload_err:
+        logger.error(f"Failed to upload image via ComfyUI API: {upload_err}")
+
+    return abs_image_path.replace('\\', '/')
 
 
 def prepare_comfyui_input_image(image_path):
     """
-    Prepare an image path for ComfyUI.
-    If the image is outside ComfyUI's input directory, copies it to the
-    ComfyUI input directory under a subfolder matching the project structure
-    and returns the relative path for LoadImage node.
+    Prepare an image path for the server's LoadImage node.
+
+    If the image is outside the server's input directory, copies it there under
+    a subfolder matching the project structure and returns the relative path.
+    When that directory is not reachable from this machine (remote server, or
+    nothing detected) the file is uploaded over HTTP instead.
 
     Args:
         image_path (str): Absolute or relative path to the image
@@ -231,19 +337,17 @@ def prepare_comfyui_input_image(image_path):
         logger.warning(f"Input image path does not exist: {abs_image_path}")
         return image_path
 
-    # Detect input folder
     comfy_input_dir = get_comfyui_input_directory()
     if not comfy_input_dir:
         return abs_image_path.replace('\\', '/')
 
-    # Normalize paths
     norm_abs_image_path = abs_image_path.replace('\\', '/')
-    norm_comfy_input_dir = comfy_input_dir.replace('\\', '/').rstrip('/')
+    if os.path.isdir(comfy_input_dir):
+        norm_comfy_input_dir = comfy_input_dir.replace('\\', '/').rstrip('/')
 
-    # If the image is already inside the ComfyUI input directory, return relative path
-    if norm_abs_image_path.startswith(norm_comfy_input_dir + '/'):
-        relative_path = norm_abs_image_path[len(norm_comfy_input_dir) + 1:]
-        return relative_path
+        # If the image is already inside the ComfyUI input directory, return relative path
+        if norm_abs_image_path.startswith(norm_comfy_input_dir + '/'):
+            return norm_abs_image_path[len(norm_comfy_input_dir) + 1:]
 
     # Determine target relative path based on project folder structure
     if '/projects/' in norm_abs_image_path:
@@ -255,64 +359,53 @@ def prepare_comfyui_input_image(image_path):
     else:
         relative_target = os.path.basename(norm_abs_image_path)
 
+    # A directory this machine can write to gets the file copied in (one that
+    # was configured explicitly for a local server is created on demand);
+    # anything else (remote server / undetected directory) gets it through the API
+    server = comfyui_servers.current_server()
+    configured_local_dir = bool(server.input_dir) and _is_local_host(server.url)
+    if not os.path.isdir(comfy_input_dir) and not configured_local_dir:
+        return _upload_input_image(server, abs_image_path, relative_target)
+
     # Destination inside ComfyUI input folder
     dest_path = os.path.normpath(os.path.join(comfy_input_dir, relative_target))
 
     # Copy the file to ComfyUI's input directory
     try:
         os.makedirs(os.path.dirname(dest_path), exist_ok=True)
-        import shutil
         shutil.copy2(abs_image_path, dest_path)
         logger.info(f"Copied input image to ComfyUI input directory: {dest_path}")
         return relative_target.replace('\\', '/')
     except Exception as e:
         logger.error(f"Failed to copy image to ComfyUI input directory: {e}")
-        
+
         # As fallback, try uploading via HTTP
-        try:
-            filename = os.path.basename(abs_image_path)
-            # determine subfolder relative to input directory
-            subfolder_target = os.path.dirname(relative_target).replace('\\', '/')
-            
-            upload_url = f"{config.COMFY_URL}/upload/image"
-            logger.info(f"Attempting to upload file via API to {upload_url} (subfolder: {subfolder_target})...")
-            with open(abs_image_path, 'rb') as f:
-                r = http_session.post(
-                    upload_url,
-                    files={"image": (filename, f, "image/png")},
-                    data={"subfolder": subfolder_target, "type": "input"},
-                    timeout=15
-                )
-            if r.status_code == 200:
-                resp = r.json()
-                uploaded_name = resp.get('name', filename)
-                uploaded_subfolder = resp.get('subfolder', subfolder_target)
-                if uploaded_subfolder:
-                    return f"{uploaded_subfolder}/{uploaded_name}".replace('\\', '/')
-                return uploaded_name
-        except Exception as upload_err:
-            logger.error(f"Failed to upload image via ComfyUI API fallback: {upload_err}")
-
-        return abs_image_path.replace('\\', '/')
+        return _upload_input_image(server, abs_image_path, relative_target)
 
 
-def submit(workflow):
+def submit(workflow, server: ComfyUIServer = None):
     """
-    Submit a workflow to ComfyUI and return the response.
+    Submit a workflow to a ComfyUI server (the current one unless one is
+    passed) and return the response.
 
     Returns:
         dict with 'prompt_id' and 'number' of the prompt in queue
     """
+    server = server or current_server()
     payload = {
         "prompt": workflow,
         "client_id": CLIENT_ID
     }
 
-    r = http_session.post(
-        f"{config.COMFY_URL}/prompt",
-        json=payload,
-        timeout=10
-    )
+    try:
+        r = http_session.post(
+            f"{server.url}/prompt",
+            json=payload,
+            timeout=10
+        )
+    except requests.exceptions.RequestException as e:
+        _note_connection_failure(server, e)
+        raise
 
     if r.status_code != 200:
         logger.error(f"ComfyUI returned status {r.status_code}: {r.text}")
@@ -320,11 +413,28 @@ def submit(workflow):
 
     result = r.json()
     prompt_id = result.get('prompt_id')
-    logger.info(f"Workflow submitted: prompt_id={prompt_id}")
+    logger.info(f"Workflow submitted to '{server.name}': prompt_id={prompt_id}")
+    # Let the item being processed learn its prompt (deep resume / cancel)
+    comfyui_servers.report_prompt(prompt_id)
     return result
 
 
-def is_prompt_reattachable(prompt_id: str) -> bool:
+def _queue_ids(server: ComfyUIServer):
+    """(running, pending) prompt ids on a server's queue — both empty when the
+    queue cannot be read."""
+    try:
+        response = http_session.get(f"{server.url}/queue", timeout=5)
+        if response.status_code == 200:
+            data = response.json()
+            running = {item[1] for item in data.get("queue_running") or [] if len(item) > 1}
+            pending = {item[1] for item in data.get("queue_pending") or [] if len(item) > 1}
+            return running, pending
+    except Exception as e:
+        logger.warning(f"Could not read the queue of ComfyUI server '{server.name}': {e}")
+    return set(), set()
+
+
+def is_prompt_reattachable(prompt_id: str, server: ComfyUIServer = None) -> bool:
     """
     True if it is safe to re-attach and wait on this prompt:
     - still running or pending in the ComfyUI queue, OR
@@ -334,8 +444,9 @@ def is_prompt_reattachable(prompt_id: str) -> bool:
     re-attaching to those would instantly fail the caller, so they are
     treated as NOT reattachable and the caller should submit fresh.
     """
+    server = server or current_server()
     try:
-        h_resp = http_session.get(f"{config.COMFY_URL}/history/{prompt_id}", timeout=5)
+        h_resp = http_session.get(f"{server.url}/history/{prompt_id}", timeout=5)
         if h_resp.status_code == 200:
             history = h_resp.json()
             if prompt_id in history:
@@ -344,49 +455,70 @@ def is_prompt_reattachable(prompt_id: str) -> bool:
                 outputs = entry.get('outputs') or {}
                 return status.get('status_str') == 'success' and bool(outputs)
 
-        q_resp = http_session.get(f"{config.COMFY_URL}/queue", timeout=5)
-        if q_resp.status_code == 200:
-            q_data = q_resp.json()
-            for q_item in q_data.get("queue_running", []) + q_data.get("queue_pending", []):
-                if len(q_item) > 1 and q_item[1] == prompt_id:
-                    return True
-        return False
+        running, pending = _queue_ids(server)
+        return prompt_id in running or prompt_id in pending
     except Exception as e:
         logger.warning(f"is_prompt_reattachable({prompt_id}) check failed: {e}")
         return False
 
 
-def interrupt_generation():
-    """Interrupt the currently running generation in ComfyUI."""
+def interrupt_generation(server: ComfyUIServer = None):
+    """Interrupt the currently running generation on a ComfyUI server (the
+    current one unless one is passed). Server-wide: every other prompt waiting
+    on that server sees its render fail — cancel_prompt() targets one prompt."""
+    server = server or current_server()
     try:
-        r = http_session.post(f"{config.COMFY_URL}/interrupt", timeout=5)
-        logger.info(f"ComfyUI interrupt sent, status: {r.status_code}")
+        r = http_session.post(f"{server.url}/interrupt", timeout=5)
+        logger.info(f"ComfyUI interrupt sent to '{server.name}', status: {r.status_code}")
         return r.status_code == 200
     except Exception as e:
-        logger.error(f"Failed to interrupt ComfyUI: {e}")
+        logger.error(f"Failed to interrupt ComfyUI server '{server.name}': {e}")
         return False
 
 
-def clear_queue():
-    """Clear all pending items from the ComfyUI queue."""
+def clear_queue(server: ComfyUIServer = None):
+    """Clear all pending items from a ComfyUI server's queue."""
+    server = server or current_server()
     try:
         r = http_session.post(
-            f"{config.COMFY_URL}/queue",
+            f"{server.url}/queue",
             json={"clear": True},
             timeout=5
         )
-        logger.info(f"ComfyUI queue clear sent, status: {r.status_code}")
+        logger.info(f"ComfyUI queue clear sent to '{server.name}', status: {r.status_code}")
         return r.status_code == 200
     except Exception as e:
-        logger.error(f"Failed to clear ComfyUI queue: {e}")
+        logger.error(f"Failed to clear the queue of ComfyUI server '{server.name}': {e}")
         return False
 
 
-def cancel_all():
-    """Interrupt current generation and clear the queue."""
-    interrupted = interrupt_generation()
-    cleared = clear_queue()
+def cancel_all(server: ComfyUIServer = None):
+    """Interrupt current generation and clear the queue of one server."""
+    interrupted = interrupt_generation(server)
+    cleared = clear_queue(server)
     return interrupted or cleared
+
+
+def cancel_prompt(prompt_id: str, server: ComfyUIServer = None) -> bool:
+    """
+    Stop one prompt on its server and leave every other prompt alone: the
+    prompt is interrupted while it is executing, and removed from the pending
+    queue otherwise. Returns False when the server no longer knows the prompt
+    (already finished or cancelled).
+    """
+    server = server or current_server()
+    running, pending = _queue_ids(server)
+    try:
+        if prompt_id in running:
+            return interrupt_generation(server)
+        if prompt_id in pending:
+            r = http_session.post(f"{server.url}/queue", json={"delete": [prompt_id]}, timeout=5)
+            logger.info(f"Removed pending prompt {prompt_id} from '{server.name}' (status {r.status_code})")
+            return r.status_code == 200
+    except Exception as e:
+        logger.warning(f"Could not cancel prompt {prompt_id} on '{server.name}': {e}")
+    logger.info(f"Prompt {prompt_id} is no longer queued on '{server.name}'")
+    return False
 
 
 async def async_wait_for_prompt_completion_with_progress(prompt_id, progress_callback=None, timeout=1800):
@@ -402,15 +534,18 @@ async def async_wait_for_prompt_completion_with_progress(prompt_id, progress_cal
     import time
     from core.comfy_client import wait_for_prompt_completion, http_session
 
-    # Convert http://... to ws://... — must present the SAME client id the
+    # Every request in this wait goes to the server the prompt was submitted to
+    base_url = current_server().url
+
+    # Convert http(s)://... to ws(s)://... — must present the SAME client id the
     # prompt was submitted with, or ComfyUI won't route progress to us
-    parsed_url = urlparse(config.COMFY_URL)
-    ws_url = f"ws://{parsed_url.netloc}/ws?clientId={CLIENT_ID}"
+    parsed_url = urlparse(base_url)
+    ws_url = f"{'wss' if parsed_url.scheme == 'https' else 'ws'}://{parsed_url.netloc}/ws?clientId={CLIENT_ID}"
 
     # First, check if it's already in history (fast execution)
     for attempt in range(2): # Try twice with a tiny delay
         try:
-            check_response = await asyncio.to_thread(http_session.get, f"{config.COMFY_URL}/history/{prompt_id}", timeout=2)
+            check_response = await asyncio.to_thread(http_session.get, f"{base_url}/history/{prompt_id}", timeout=2)
             if check_response.status_code == 200:
                 history = check_response.json()
                 if prompt_id in history:
@@ -454,7 +589,7 @@ async def async_wait_for_prompt_completion_with_progress(prompt_id, progress_cal
                         last_history_check = current_time
                         try:
                             # 1. Check history
-                            hist_result = await asyncio.to_thread(http_session.get, f"{config.COMFY_URL}/history/{prompt_id}", timeout=2)
+                            hist_result = await asyncio.to_thread(http_session.get, f"{base_url}/history/{prompt_id}", timeout=2)
                             if hist_result.status_code == 200:
                                 history = hist_result.json()
                                 if prompt_id in history:
@@ -464,7 +599,7 @@ async def async_wait_for_prompt_completion_with_progress(prompt_id, progress_cal
                                     return wait_for_prompt_completion(prompt_id, timeout=5)
 
                             # 2. Not in history, check queue
-                            queue_result = await asyncio.to_thread(http_session.get, f"{config.COMFY_URL}/queue", timeout=2)
+                            queue_result = await asyncio.to_thread(http_session.get, f"{base_url}/queue", timeout=2)
                             if queue_result.status_code == 200:
                                 queue_data = queue_result.json()
                                 queue_running = queue_data.get("queue_running", [])
@@ -552,6 +687,10 @@ async def async_wait_for_prompt_completion_with_progress(prompt_id, progress_cal
         except Exception as e:
             if isinstance(e, InterruptedError):
                 raise e
+            # A refused/dropped socket means the server is gone: take it out of
+            # rotation so remaining items are routed to the other servers
+            if isinstance(e, OSError) or "ConnectionError" in type(e).__name__:
+                comfyui_servers.mark_offline(comfyui_servers.current_server().id)
             logger.error(f"WebSocket error in comfy_client: {e}")
             # Fallback to polling if WebSocket fails
             return wait_for_prompt_completion(prompt_id, timeout=timeout)
@@ -602,6 +741,7 @@ def wait_for_prompt_completion(prompt_id, timeout=1800):
     Returns:
         dict with 'success' (bool), 'outputs' (list of output files), 'error' (str if failed)
     """
+    base_url = current_server().url
     logger.info(f"Waiting for prompt {prompt_id} completion (timeout: {timeout}s)")
     start_time = time.time()
     last_status_check = 0
@@ -612,7 +752,7 @@ def wait_for_prompt_completion(prompt_id, timeout=1800):
         if elapsed > timeout:
             # Check queue status before giving up
             try:
-                queue_response = http_session.get(f"{config.COMFY_URL}/queue", timeout=5)
+                queue_response = http_session.get(f"{base_url}/queue", timeout=5)
                 if queue_response.status_code == 200:
                     queue_data = queue_response.json()
                     queue_running = queue_data.get("queue_running", [])
@@ -633,7 +773,7 @@ def wait_for_prompt_completion(prompt_id, timeout=1800):
 
         try:
             # Check prompt status
-            response = http_session.get(f"{config.COMFY_URL}/history/{prompt_id}", timeout=10)
+            response = http_session.get(f"{base_url}/history/{prompt_id}", timeout=10)
 
             if response.status_code != 200:
                 time.sleep(2)
@@ -645,7 +785,7 @@ def wait_for_prompt_completion(prompt_id, timeout=1800):
                 # If it's not in history, check if it's still in the queue.
                 # If it's in neither, it was likely canceled/interrupted.
                 try:
-                    queue_resp = http_session.get(f"{config.COMFY_URL}/queue", timeout=5)
+                    queue_resp = http_session.get(f"{base_url}/queue", timeout=5)
                     if queue_resp.status_code == 200:
                         queue_data = queue_resp.json()
                         queue_running = queue_data.get("queue_running", [])
@@ -790,16 +930,76 @@ def wait_for_prompt_completion(prompt_id, timeout=1800):
             continue
 
 
+def _download_cache_dir(server: ComfyUIServer, subfolder=None) -> str:
+    """Folder a server's downloaded outputs are cached in (under the output dir)."""
+    parts = [config.resolve_path(getattr(config, "ABS_OUTPUT_DIR", "output")), "comfyui_cache", server.id]
+    if subfolder:
+        # Subfolders come off the wire: keep them inside the cache
+        safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", subfolder).strip("._")
+        if safe:
+            parts.append(safe)
+    return os.path.join(*parts)
+
+
+def _prune_download_cache(cache_root: str) -> None:
+    """Drop cached downloads older than DOWNLOAD_CACHE_MAX_AGE."""
+    cutoff = time.time() - DOWNLOAD_CACHE_MAX_AGE
+    for root, _dirs, files in os.walk(cache_root):
+        for name in files:
+            path = os.path.join(root, name)
+            try:
+                if os.path.getmtime(path) < cutoff:
+                    os.remove(path)
+            except OSError:
+                pass
+
+
+def _download_output(server: ComfyUIServer, filename: str, subfolder=None):
+    """
+    Fetch a generated file from a server whose output directory is not on this
+    machine (remote instance, or an undetected directory) through its /view
+    endpoint into the local download cache.
+
+    Returns:
+        str: Local path of the downloaded file, or None when the server has none
+    """
+    query = f"filename={quote(filename)}&type=output"
+    if subfolder:
+        query += f"&subfolder={quote(subfolder)}"
+    try:
+        response = http_session.get(f"{server.url}/view?{query}", timeout=(10, 300), stream=True)
+        if response.status_code != 200:
+            logger.debug(f"'{server.name}' has no output '{filename}' (status {response.status_code})")
+            return None
+        cache_dir = _download_cache_dir(server, subfolder)
+        os.makedirs(cache_dir, exist_ok=True)
+        dest_path = os.path.join(cache_dir, os.path.basename(filename))
+        with open(dest_path, 'wb') as f:
+            for chunk in response.iter_content(chunk_size=1024 * 1024):
+                if chunk:
+                    f.write(chunk)
+        _prune_download_cache(os.path.join(cache_dir, os.pardir))
+        logger.info(f"Downloaded '{filename}' from '{server.name}': {dest_path}")
+        return dest_path
+    except Exception as e:
+        logger.error(f"Failed to download '{filename}' from '{server.name}': {e}")
+        return None
+
+
 def get_output_file_path(filename, project_id=None, subfolder=None, file_type='video'):
     """
     Resolve the local absolute path for a file generated by ComfyUI.
-    
+
+    Serves the file straight off the server's output directory when that is on
+    this machine; otherwise (remote server, or an undetected directory) the
+    file is downloaded through the server's /view endpoint.
+
     Args:
         filename: The name of the file or a dictionary containing 'filename' and 'subfolder'
         project_id: Optional project ID to help resolve relative paths
         subfolder: Optional subfolder within ComfyUI output directory
         file_type: 'video', 'image', or 'temp'
-        
+
     Returns:
         str: Absolute path to the file
     """
@@ -845,6 +1045,11 @@ def get_output_file_path(filename, project_id=None, subfolder=None, file_type='v
             filename_without_underscore = filename[:-1]
             candidate_paths.append(os.path.join(comfy_output_dir, filename_without_underscore))
             candidate_paths.append(os.path.join(comfy_output_dir, "video", filename_without_underscore))
+    elif file_type == 'audio':
+        # SaveAudio / PreviewAudio write into an 'audio' subfolder unless a
+        # prefix says otherwise
+        if subfolder != "audio":
+            candidate_paths.append(os.path.join(comfy_output_dir, "audio", filename))
 
     # Try each candidate path
     for path in candidate_paths:
@@ -852,6 +1057,12 @@ def get_output_file_path(filename, project_id=None, subfolder=None, file_type='v
         if os.path.exists(abs_path):
             logger.debug(f"Output file found: {abs_path}")
             return abs_path
+
+    # Not on this disk: remote server, or an undetected directory — pull it
+    # through the server's /view endpoint instead
+    downloaded = _download_output(comfyui_servers.current_server(), filename, subfolder)
+    if downloaded:
+        return downloaded
 
     # If none of the exact paths work, try searching for files with similar names
     if file_type == 'video':

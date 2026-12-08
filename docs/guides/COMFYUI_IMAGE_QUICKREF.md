@@ -1,45 +1,40 @@
 # ComfyUI Image Generation - Quick Reference
 
 > 📚 [Docs Index](../DOCS_INDEX.md) › Guides › ComfyUI Image Generation - Quick Reference
-## Two Modes Available
+## Image Modes Available
 
-**Gemini (Default)**
+**Gemini**
 - ✅ Fast, easy
 - ✅ ~$0.08 per image
 - ✅ Consistent quality
 - ❌ Requires internet
 
-**ComfyUI (Free Alternative)**
+**ComfyUI (Free)**
 - ✅ FREE (no API cost)
 - ✅ Local generation
-- ✅ Many models (SDXL, Flux, etc.)
+- ✅ Many models (Flux, Flux 2, Krea 2, HiDream, Z-Image, …)
 - ❌ Needs ComfyUI setup
 - ❌ Requires powerful GPU
+
+Also available: **GeminiWeb** and **Flow** browser-automation modes (free, no API key) —
+see [Flow Image](../features/FLOW_IMAGE.md).
 
 ## Quick Start
 
 ### Use ComfyUI (Free)
 
-```bash
-python core/main.py
-
-# When prompted:
-Select mode [1/2]: 2
-
-# If ComfyUI mode selected:
-Enter negative prompt (optional): ugly, blurry, low quality
-
-# Rest of pipeline works normally
-```
+1. Create a new project in the web UI and pick a ComfyUI **image workflow** in the dialog
+2. Set your negative prompt (e.g. `ugly, blurry, low quality`) in the workflow or `config.py`
+3. Generate — the rest of the pipeline works normally
 
 ### Set Default to ComfyUI
 
-Edit `config.py`:
-```python
-IMAGE_GENERATION_MODE = "comfyui"
+```bash
+# .env (or IMAGE_GENERATION_MODE in config.py)
+IMAGE_GENERATION_MODE=comfyui
 ```
 
-Now every run uses ComfyUI by default.
+Now every new project uses ComfyUI by default.
 
 ## Setup Requirements
 
@@ -50,26 +45,17 @@ curl http://127.0.0.1:8188/system_stats
 ```
 
 ### 2. Image Workflow
-- Create in ComfyUI
-- Save as `workflow/image_generation_workflow.json`
-- Must have: CLIP Text Encode → KSampler → VAEDecode → SaveImage
 
-### 3. Find Node IDs
-Right-click each node → "Node ID for Save"
-- IMAGE_TEXT_NODE_ID (positive prompt)
-- IMAGE_NEG_TEXT_NODE_ID (negative prompt)
-- IMAGE_KSAMPLER_NODE_ID
-- IMAGE_VAE_NODE_ID
-- IMAGE_SAVE_NODE_ID
+Workflows are **auto-discovered** from `workflow/image/` — the repo ships Flux,
+Flux 2, Krea 2 reference, HiDream, Z-Image Turbo and more. Node IDs are detected
+from title tags (`[positive]`, `[negative]`, `[ksampler]`, `[vae]`, `[save]`) or
+class-type heuristics — no node-ID config needed.
 
-### 4. Configure config.py
-```python
-IMAGE_WORKFLOW_PATH = "workflow/image_generation_workflow.json"
-IMAGE_TEXT_NODE_ID = "6"
-IMAGE_NEG_TEXT_NODE_ID = "7"
-IMAGE_KSAMPLER_NODE_ID = "3"
-IMAGE_VAE_NODE_ID = "10"
-IMAGE_SAVE_NODE_ID = "11"
+Select the workflow per project in the new-project dialog, or set the default:
+
+```bash
+# .env
+IMAGE_WORKFLOW=krea2_reference
 ```
 
 ## Cost Comparison
@@ -117,9 +103,9 @@ ugly, blurry, low quality, distorted, bad anatomy, watermark
 
 ### For ComfyUI Mode
 ```
-# Enter when prompted:
 ugly, blurry, distorted, bad composition, cropped
 ```
+Add it to the workflow's negative CLIP Text Encode node or the negative prompt setting in `config.py`.
 
 ## When to Use Each
 
@@ -142,34 +128,29 @@ ugly, blurry, distorted, bad composition, cropped
 → Make sure ComfyUI is running at http://127.0.0.1:8188
 
 **"Workflow not found"**
-→ Check IMAGE_WORKFLOW_PATH in config.py
-→ Verify file exists in workflow/ folder
+→ Ensure the JSON is in `workflow/image/` and restart the web UI
 
-**"Node ID error"**
-→ Open workflow in ComfyUI
-→ Right-click nodes → "Node ID for Save"
-→ Update IDs in config.py
+**"Node detection error"**
+→ Title-tag the key nodes (`[positive]`, `[ksampler]`, `[vae]`, `[save]`)
+→ Save in API format and restart
 
 **"Slow generation"**
 → Reduce KSampler steps (try 15-20)
 → Use faster sampler (euler, ddim)
 → Lower resolution
 
-## Commands
+## Choosing the Mode
 
-### Interactive Mode
-```bash
-python core/main.py
-# Choose mode when prompted
-```
+### Per Project
+Pick the image engine/workflow in the web UI's new-project dialog, or regenerate a single shot's image with its "regenerate image" button.
 
 ### Config Default
 ```python
 # In config.py
 IMAGE_GENERATION_MODE = "comfyui"  # Set default
 
-# Then run
-python core/main.py
+# Then start the web UI
+python web_ui/start.py
 ```
 
 ## Speed Guide

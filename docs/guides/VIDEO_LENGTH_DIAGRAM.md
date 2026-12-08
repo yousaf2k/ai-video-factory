@@ -5,36 +5,25 @@
 
 ```
 ┌─────────────────────────────────────────────────────────┐
-│              RUN: python core/main.py                  │
+│     New-Project dialog in the web UI                   │
 └───────────────────────┬───────────────────────────────┘
                         │
                         ▼
          ┌──────────────────────────────┐
-         │ Check for Incomplete Project │
+         │ Enter Video Config           │
          └──────────┬───────────────────┘
                     │
        ┌────────────┴────────────┐
        │                         │
-   [FOUND]                   [NONE]
+   [Enter Total]           [Leave Empty]
        │                         │
        ▼                         ▼
-┌──────────────┐      ┌──────────────────┐
-│ Continue?    │      │ Get Video Config │
-│ (y/n)        │      └────────┬─────────┘
-└──────┬───────┘               │
-       │                       │
-       │    ┌──────────────────┴──────────────┐
-       │    │                                 │
-       │    ▼                                 ▼
-       │  [Enter Total]                   [Press Enter]
-       │    │                                 │
-       │    ▼                                 ▼
-       │  Calculate:                        Calculate:
-       │  Shots = Total ÷ Shot             Shots from Story
-       │    │                                 │
-       │    └────────────┬────────────────────┘
-       │                 │
-       ▼                 ▼
+  Calculate:                  Calculate:
+  Shots = Total ÷ Shot       Shots from Story
+       │                         │
+       └────────────┬────────────┘
+                    │
+                    ▼
 ┌────────────────────────────────┐
 │  Generate Only Shots Needed   │
 │                               │
@@ -71,7 +60,7 @@ Result: Exact 60-second video
 ### Example 2: Story-Based Length
 ```
 User Input:
-  Total: [press Enter]
+  Total: (leave empty)
   Shot: 5 seconds
 
 Calculation:
@@ -182,12 +171,12 @@ What do you want?
 │  └─→ Get exact duration
 │
 ├─ Let story decide (e.g., "however long it needs")
-│  ├─→ Press Enter for total
+│  ├─→ Leave total length empty
 │  ├─→ Choose shot length
 │  └─→ Duration varies by story
 │
 └─ I don't care
-   └─→ Press Enter twice (use defaults: 5s shots, story length)
+   └─→ Keep both defaults (5s shots, story length)
 ```
 
 ## Configuration Examples
@@ -216,70 +205,24 @@ TARGET_VIDEO_LENGTH = 30.0
 # Result: 15 shots × 2s = 30s
 ```
 
-## Interactive Example
+## Walkthrough Example
 
-```
-$ python core/main.py
+In the web UI new-project dialog:
 
-==================================================================
-AI FILM STUDIO - Video Generation Pipeline
-==================================================================
-
-STEP 1: Idea
-[Reading from input/video_idea.txt]
-
-==================================================================
-VIDEO CONFIGURATION
-==================================================================
-
-Enter total video length in seconds (or press Enter for default based on story):
-60 ↵
-
-Enter length per shot in seconds (default: 5.0s):
-5 ↵
-
-[INFO] Target: 60.0s video, 5.0s per shot = 12 shots
-[INFO] Estimated cost: 12 shots × $0.08 = $0.96
-==================================================================
-
-STEP 2: Story Generation
-[Generating story with 12 scenes in mind...]
-
-STEP 3: Scene Graph
-[Structuring 12 scenes...]
-
-STEP 4: Shot Planning
-[Planning exactly 12 shots for 60-second target...]
-
-STEP 4.5: Image Generation
-[1/12] Generating image...
-[2/12] Generating image...
-...
-[12/12] Generating image...
-
-STEP 5: Rendering
-[INFO] Each shot: 5.0s (120 frames at 24fps)
-[SUBMIT] Shot 1 (5.0s)
-[SUBMIT] Shot 2 (5.0s)
-...
-[SUBMIT] Shot 12 (5.0s)
-
-[INFO] Waiting for renders to complete...
-
-[SUCCESS] ALL RENDERS COMPLETE!
-[INFO] Final video: 60 seconds (12 shots × 5 seconds)
-
-==================================================================
-To view all projects, check: output/projects/
-==================================================================
-```
+1. Enter your idea, e.g. "A peaceful forest with sunlight streaming through trees"
+2. Set **Total video length** = `60`
+3. Set **Shot length** = `5`
+4. The dialog confirms the target: `60.0s video, 5.0s per shot = 12 shots` (estimated cost: 12 shots × $0.08 = $0.96)
+5. Generate the story, then scenes, then 12 shots for the 60-second target
+6. Images and videos render through the queue with live progress — 12 images, then 12 videos at 5.0s each (120 frames at 24fps)
+7. Final video: 60 seconds (12 shots × 5 seconds); all projects remain listed on the Projects page
 
 ## Tips & Tricks
 
 ### 💡 Quick Starters
-- **First time**: Press Enter twice (use defaults)
+- **First time**: Keep both defaults
 - **Specific length**: Enter total, then shot length
-- **Story-based**: Press Enter for total, enter shot length
+- **Story-based**: Leave total empty, enter shot length
 
 ### 💡 Cost Management
 - Shorter shots = more shots = higher cost

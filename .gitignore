@@ -21,6 +21,9 @@ input/
 .env
 .env.local
 
+# ComfyUI server pool (machine-specific; the default server stays in .env)
+comfyui_servers.json
+
 # Test artifacts
 .pytest_cache/
 tests/__pycache__/

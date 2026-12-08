@@ -145,8 +145,8 @@ async def cancel_queue_item(item_id: str):
             from web_ui.backend.services.generation_service import get_generation_service
             gen_service = get_generation_service()
             if gen_service.is_item_running(item_id) and gen_service.get_item_engine(item) == 'comfyui':
-                from core.comfy_client import interrupt_generation
-                interrupt_generation()
+                # Stops this item's own prompt, on the server it was routed to
+                gen_service.interrupt_item(item)
 
         # Wake up processor to pick up the next item
         from web_ui.backend.services.generation_service import get_generation_service
@@ -176,8 +176,8 @@ async def pause_queue_item(item_id: str):
             from web_ui.backend.services.generation_service import get_generation_service
             gen_service = get_generation_service()
             if gen_service.is_item_running(item_id) and gen_service.get_item_engine(item) == 'comfyui':
-                from core.comfy_client import interrupt_generation
-                interrupt_generation()
+                # Stops this item's own prompt, on the server it was routed to
+                gen_service.interrupt_item(item)
 
         # Wake up processor
         from web_ui.backend.services.generation_service import get_generation_service
@@ -229,6 +229,9 @@ async def force_start_queue_item(item_id: str):
         return {"message": "Item force started successfully"}
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    except RuntimeError as e:
+        # No eligible ComfyUI server online for this item
+        raise HTTPException(status_code=409, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -240,7 +243,7 @@ async def bulk_pause_items(request: BulkActionRequest):
     """
     try:
         paused_count = 0
-        comfyui_interrupted = False
+        to_interrupt = []
 
         from web_ui.backend.services.generation_service import get_generation_service
         gen_service = get_generation_service()
@@ -252,11 +255,12 @@ async def bulk_pause_items(request: BulkActionRequest):
                 if queue_service.mark_paused(item_id):
                     paused_count += 1
                     if is_active and gen_service.is_item_running(item_id) and gen_service.get_item_engine(item) == 'comfyui':
-                        comfyui_interrupted = True
+                        to_interrupt.append(item)
 
-        if comfyui_interrupted:
-            from core.comfy_client import interrupt_generation
-            interrupt_generation()
+        # All marked paused first (their failure path keeps them PAUSED); now
+        # stop each one's own prompt on the server it was routed to
+        for item in to_interrupt:
+            gen_service.interrupt_item(item)
 
         # Wake up processor
         from web_ui.backend.services.generation_service import get_generation_service

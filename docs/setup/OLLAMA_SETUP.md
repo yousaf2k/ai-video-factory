@@ -122,20 +122,28 @@ ollama run llama2 "Explain quantum computing in one sentence"
 
 ### Configure AI Video Factory
 
-Edit `config.py`:
+Edit `.env` in the project root (or set the same values on the Web UI's
+**Configuration** page):
 
-```python
+```bash
 # Use Ollama as LLM provider
-LLM_PROVIDER = "ollama"
+LLM_PROVIDER=ollama
 
 # Ollama server URL (default: localhost)
-OLLAMA_BASE_URL = "http://localhost:11434"
+OLLAMA_BASE_URL=http://localhost:11434
 
-# Model to use (must match downloaded model)
-OLLAMA_MODEL = "llama2"  # or mistral, qwen2, codellama, etc.
+# Model to use (must match a model you pulled)
+OLLAMA_MODEL=llama2
 ```
 
-### Environment Variables (Alternative)
+The provider catalog (endpoints and known models) lives in `models.json` — see the
+[LLM Providers guide](../guides/LLM_PROVIDERS.md). A non-empty `OLLAMA_BASE_URL`
+overrides the endpoint from that file, and slow hardware may want
+`OLLAMA_TIMEOUT=600`.
+
+### Process Environment Variables (Alternative)
+
+Because settings are read with `os.getenv`, process environment variables work too:
 
 ```bash
 # Windows PowerShell
@@ -168,7 +176,7 @@ curl http://localhost:11434/api/version
 ### Test 2: Test Provider Factory
 
 ```bash
-cd C:\AI\ai_video_factory
+cd C:\AI\ai-video-factory
 python -c "from core.llm_engine import get_provider; p = get_provider('ollama'); print(f'Provider: {p.name}, Model: {p.model}')"
 
 # Expected output: Provider: Ollama, Model: llama2
@@ -284,24 +292,24 @@ $env:OLLAMA_BASE_URL = "http://localhost:11435"
 
 If Ollama running on remote server:
 
-```python
-# config.py
-OLLAMA_BASE_URL = "http://192.168.1.100:11434"  # Remote server
+```bash
+# .env
+OLLAMA_BASE_URL=http://192.168.1.100:11434  # Remote server
 ```
 
 ### Model-Specific Configuration
 
-Different models for different tasks:
+Different models for different tasks (set in `.env` or on the Configuration page):
 
-```python
+```bash
 # For story generation (quality)
-OLLAMA_MODEL = "llama3"
+OLLAMA_MODEL=llama3
 
 # For rapid prototyping (speed)
-OLLAMA_MODEL = "mistral"
+OLLAMA_MODEL=mistral
 
 # For code-related tasks
-OLLAMA_MODEL = "codellama"
+OLLAMA_MODEL=codellama
 ```
 
 ### Context Window
@@ -393,7 +401,7 @@ GET /api/version
 1. ✅ Install Ollama
 2. ✅ Download model (`ollama pull llama2`)
 3. ✅ Start server (`ollama serve`)
-4. ✅ Configure AI Video Factory (`config.py`)
+4. ✅ Configure AI Video Factory (`.env` or the Configuration page)
 5. ✅ Test generation
 
 **Ready to use Ollama!** 🎉
@@ -404,4 +412,4 @@ For more information:
 - Model Library: https://ollama.com/library
 
 ---
-**Related docs:** [Setup Checklist](../getting-started/SETUP_CHECKLIST.md) · [Configuration Guide](../getting-started/CONFIGURATION.md) · [Quick Start](../getting-started/QUICK_START.md) · [📚 Index](../DOCS_INDEX.md)
+**Related docs:** [LLM Providers](../guides/LLM_PROVIDERS.md) · [Setup Checklist](../getting-started/SETUP_CHECKLIST.md) · [Configuration Guide](../getting-started/CONFIGURATION.md) · [Quick Start](../getting-started/QUICK_START.md) · [📚 Index](../DOCS_INDEX.md)

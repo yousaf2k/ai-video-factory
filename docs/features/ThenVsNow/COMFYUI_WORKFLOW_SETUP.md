@@ -38,7 +38,9 @@ This guide helps you set up the IP-Adapter workflows for ThenVsNow reference ima
 
 ### Option 2: Build Workflows Manually
 
-See the visual guide below for step-by-step instructions.
+Only needed if you cannot use the shipped files: recreate the node graphs shown under
+[Workflow Structure](#workflow-structure) below with the node IDs from the table at the
+bottom of this guide, then export the workflow in API format.
 
 ## Workflow Structure
 

@@ -9,9 +9,8 @@ Supports:
 """
 import os
 import json
-from pathlib import Path
 from core.director_loader import load_director_prompt
-from core.comfy_client import submit, wait_for_prompt_completion
+from core.comfy_client import submit, wait_for_prompt_completion, get_output_file_path
 from core.logger_config import get_logger
 import config
 
@@ -295,38 +294,6 @@ def _clean_script_for_tts(script):
     return script.strip()
 
 
-def list_elevenlabs_voices():
-    """
-    List all available voices from ElevenLabs account.
-
-    Returns:
-        List of voice dictionaries or None if failed
-    """
-    try:
-        import requests
-
-        api_key = config.ELEVENLABS_API_KEY
-        if not api_key:
-            print("[ERROR] ELEVENLABS_API_KEY not set")
-            return None
-
-        url = "https://api.elevenlabs.io/v1/voices"
-        headers = {"xi-api-key": api_key}
-
-        response = requests.get(url, headers=headers, timeout=30)
-
-        if response.status_code == 200:
-            voices_data = response.json()
-            return voices_data.get('voices', [])
-        else:
-            print(f"[ERROR] Failed to get voices: {response.status_code}")
-            return None
-
-    except Exception as e:
-        print(f"[ERROR] Error fetching voices: {e}")
-        return None
-
-
 def _generate_with_comfyui(script, output_path, workflow_name, voice):
     """
     Generate audio using ComfyUI TTS workflow.
@@ -417,18 +384,20 @@ def _generate_with_comfyui(script, output_path, workflow_name, voice):
             source_path = audio_info.get('filename', '')
 
             if source_path:
-                # ComfyUI outputs go to ComfyUI/output/audio by default
-                comfy_output_dir = Path(config.COMFY_URL.replace('http://', '').replace(':', '')) / 'output' / 'audio'
-                full_source = comfy_output_dir / source_path
+                # Resolve against the output directory of the server that
+                # rendered it (the history entry names the subfolder, e.g.
+                # "audio"); a remote server's file is downloaded over HTTP
+                full_source = get_output_file_path(
+                    source_path, subfolder=audio_info.get('subfolder'), file_type='audio')
 
-                if full_source.exists():
+                if os.path.exists(full_source):
                     import shutil
                     shutil.copy2(full_source, output_path)
                     print(f"[PASS] Narration audio saved: {output_path}")
                     return output_path
                 else:
                     print(f"[WARN] Source audio not found at {full_source}")
-                    return str(full_source)  # Return path anyway
+                    return full_source  # Return path anyway
             else:
                 print("[WARN] Audio output filename not found")
         else:
@@ -592,93 +561,3 @@ def generate_scene_narration(project_id, scene_id, text, tts_method=None, tts_wo
             "message": "Generation failed"
         }
 
-
-def generate_narration_for_project(project_id, story_json, total_duration, director_name="default",
-                                   tts_method="local", tts_workflow="default", voice="default",
-                                   use_comfyui=False):
-    """
-    Complete narration TTS workflow for a project (Legacy/Batch).
-    """
-    from core.project_manager import ProjectManager
-
-    project_mgr = ProjectManager()
-    narration_dir = os.path.join(project_mgr.get_project_dir(project_id), "narration")
-    os.makedirs(narration_dir, exist_ok=True)
-
-    # Step 1: Extract narration from scenes
-    print("\n[NARRATION] Step 1: Extracting narration from story scenes...")
-    story_data = json.loads(story_json) if isinstance(story_json, str) else story_json
-    scenes = story_data.get('scenes', [])
-
-    if not scenes:
-        print("[WARN] No scenes found. Skipping narration generation.")
-        return None, None
-
-    # Step 2: Generate for each scene sequentially
-    audio_paths = []
-    for i, scene in enumerate(scenes):
-        narration_text = scene.get('narration', '')
-        if narration_text:
-            result = generate_scene_narration(project_id, i, narration_text, tts_method, tts_workflow, voice)
-            if result["status"] == "success":
-                audio_paths.append(result["full_path"])
-        else:
-            print(f"[INFO] Scene {i+1} has no narration text.")
-
-    if audio_paths:
-        project_mgr.mark_step_complete(project_id, 'narration')
-        return None, audio_paths[0] if audio_paths else None
-    else:
-        print("[FAIL] Narration generation failed for all scenes")
-        return None, None
-
-
-if __name__ == "__main__":
-    # Test listing ElevenLabs voices
-    import argparse
-
-    parser = argparse.ArgumentParser(description="Narration generator utilities")
-    parser.add_argument('--list-voices', action='store_true', help='List ElevenLabs voices')
-    parser.add_argument('--test-script', action='store_true', help='Test script generation')
-
-    args = parser.parse_args()
-
-    if args.list_voices:
-        print("\n" + "="*70)
-        print("ELEVENLABS VOICES")
-        print("="*70)
-
-        voices = list_elevenlabs_voices()
-        if voices:
-            print(f"\nFound {len(voices)} voices:\n")
-            for voice in voices:
-                name = voice.get('name', 'Unknown')
-                voice_id = voice.get('voice_id', 'Unknown')
-                labels = voice.get('labels', {})
-                accent = labels.get('accent', 'N/A')
-                gender = labels.get('gender', 'N/A')
-                age = labels.get('age', 'N/A')
-                print(f"  {name}")
-                print(f"    ID: {voice_id}")
-                print(f"    Accent: {accent}, Gender: {gender}, Age: {age}")
-                print()
-        else:
-            print("\n[ERROR] Could not fetch voices. Check your API key.")
-        print("="*70)
-
-    elif args.test_script:
-        # Test narration script generation
-        test_story = json.dumps({
-            "title": "Test Video",
-            "style": "documentary",
-            "scenes": [
-                {"location": "Forest", "characters": "Explorer", "action": "Walking", "emotion": "Curious"}
-            ]
-        })
-
-        test_shots = [{"index": 1}]
-
-        script = generate_narration_script(test_story, test_shots, total_duration=30)
-        print("\nGenerated Narration Script:")
-        print("="*60)
-        print(script)

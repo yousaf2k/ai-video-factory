@@ -4,6 +4,7 @@
  */
 import React, { useState } from 'react';
 import { QueueItem as QueueItemType, QueueItemStatus, GenerationType } from '../../types';
+import { useComfyUIServerName } from '@/hooks/useComfyUIServers';
 import {
   Clock,
   Play,
@@ -28,6 +29,9 @@ interface QueueItemProps {
 }
 
 export function QueueItem({ item, isSelected, onSelect, onCancel, onRequeue, onForceStart, onImageClick, dragListeners, dragAttributes }: QueueItemProps) {
+  // Which ComfyUI server is rendering this item (empty for other engines)
+  const comfyServerName = useComfyUIServerName(item.comfyui_server_id);
+
   const getImageUrl = () => {
     if (!item.shot_index || !item.project_id) return null;
     const padded = String(item.shot_index).padStart(3, '0');
@@ -349,7 +353,9 @@ export function QueueItem({ item, isSelected, onSelect, onCancel, onRequeue, onF
           {item.status === QueueItemStatus.ACTIVE && (
             <div className="mt-1.5">
               <div className="flex items-center justify-between text-[10px] text-muted-foreground mb-0.5">
-                <span className="text-blue-400 font-medium">Generating…</span>
+                <span className="text-blue-400 font-medium" title={comfyServerName ? `Rendering on ComfyUI server "${comfyServerName}"` : undefined}>
+                  Generating…{comfyServerName ? ` on ${comfyServerName}` : ''}
+                </span>
                 <span className="tabular-nums">{item.progress}%</span>
               </div>
               <div className="w-full bg-muted rounded-full h-1">

@@ -16,7 +16,7 @@ Every text LLM call (story generation, scene graph, shot planning, JSON repair, 
 
 ### Where the data lives
 
-Calls are appended as JSON lines to `output/logs/llm_calls.jsonl` (via `config.LOG_DIR`), written by `core/llm_call_log.py`. Recording is paired per-thread, so batched/parallel LLM calls are logged independently, and logging failures never break generation. Both CLI runs and web-UI generations write to the same file; the backend only reads it.
+Calls are appended as JSON lines to `output/logs/llm_calls.jsonl` (via `config.LOG_DIR`), written by `core/llm_call_log.py`. Recording is paired per-thread, so batched/parallel LLM calls are logged independently, and logging failures never break generation. Every web-UI generation writes to the same file; the backend only reads it.
 
 ### API
 

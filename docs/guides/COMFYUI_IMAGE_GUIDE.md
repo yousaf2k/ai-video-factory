@@ -3,10 +3,14 @@
 > 📚 [Docs Index](../DOCS_INDEX.md) › Guides › ComfyUI Image Generation Guide
 ## Overview
 
-You can now choose between **TWO image generation methods**:
+You can choose between **four image generation modes**:
 
 1. **Gemini** (cloud API) - Fast, easy, ~$0.08 per image
 2. **ComfyUI** (local) - FREE, uses your GPU, more control
+3. **GeminiWeb** / **Flow** (browser automation) - free, no API key
+
+This guide covers Gemini vs ComfyUI; see [Flow Image](../features/FLOW_IMAGE.md) for the
+`flow` mode.
 
 ## Quick Comparison
 
@@ -22,86 +26,44 @@ You can now choose between **TWO image generation methods**:
 
 ## How to Use
 
-### Interactive Mode (Easiest)
+### Per-Project Selection (Web UI)
 
-Run the pipeline:
-```bash
-python core/main.py
-```
-
-When prompted:
-```
-==================================================================
-IMAGE GENERATION MODE
-==================================================================
-
-Choose image generation method:
-  1. Gemini (cloud API) - Fast, easy, ~$0.08 per image
-  2. ComfyUI (local) - Free, uses your GPU, more control
-
-Current default: gemini
-
-Select mode [1/2] (or press Enter for default):
-```
+In the web UI's new-project dialog, choose the **image workflow/engine** for the project — Gemini (cloud API) or a ComfyUI workflow. You can also regenerate individual shot images with the per-shot "regenerate image" button later.
 
 ### Configuration Mode
 
-Edit `config.py` to set default:
+Edit `config.py` to set the default:
 ```python
 # Image generation mode: "gemini" or "comfyui"
 IMAGE_GENERATION_MODE = "comfyui"  # Change default here
 ```
 
-### Command-Line Options
-
-```bash
-# Use config default
-python core/main.py
-
-# Will prompt for mode if not set
-```
-
 ## Setting Up ComfyUI Image Generation
 
-### Step 1: Create Image Generation Workflow
+Workflows are **auto-discovered** from `workflow/image/` — the repo already ships
+Flux, Flux 2, Krea 2 reference, HiDream, Z-Image Turbo and IPAdapter (Then/Now)
+workflows, so in most cases there is nothing to set up:
 
-1. Open ComfyUI
-2. Create a text-to-image workflow with:
-   - CLIP Text Encode (positive prompt)
-   - CLIP Text Encode (negative prompt)
-   - KSampler
-   - VAEDecode
-   - SaveImage
+### Step 1: Check the Shipped Workflows
 
-3. Connect the nodes properly
+- `workflow/image/*.json` — each file becomes a selectable workflow
+- Node IDs are detected from title tags (`[positive]`, `[negative]`,
+  `[ksampler]`, `[vae]`, `[save]`; IPAdapter flows use `[reference]` /
+  `[ipadapter]`) or, for untagged nodes, from class-type heuristics
 
-### Step 2: Save the Workflow
+### Step 2: Select the Workflow
 
-1. Click "Save" in ComfyUI
-2. Save as `image_generation_workflow.json` in the `workflow/` folder
+- Per project: pick the **image workflow** in the new-project dialog
+- Default: set `IMAGE_WORKFLOW` in `.env` (e.g. `IMAGE_WORKFLOW=krea2_reference`) or
+  `IMAGE_WORKFLOW = "krea2_reference"` in `config.py`
 
-### Step 3: Find Node IDs
+### Step 3: Add Your Own Workflow (optional)
 
-For each node, right-click → "Node ID for Save":
-- **TEXT_NODE_ID**: CLIP Text Encode (positive prompt)
-- **NEG_TEXT_NODE_ID**: CLIP Text Encode (negative prompt)
-- **KSAMPLER_NODE_ID**: KSampler
-- **VAE_NODE_ID**: VAEDecode
-- **SAVE_NODE_ID**: SaveImage
-
-### Step 4: Configure in config.py
-
-```python
-# ComfyUI image generation workflow path
-IMAGE_WORKFLOW_PATH = "workflow/image_generation_workflow.json"
-
-# Node IDs for image generation workflow
-IMAGE_TEXT_NODE_ID = "6"        # CLIPTextEncode (positive)
-IMAGE_NEG_TEXT_NODE_ID = "7"    # CLIPTextEncode (negative)
-IMAGE_KSAMPLER_NODE_ID = "3"    # KSampler
-IMAGE_VAE_NODE_ID = "10"        # VAEDecode
-IMAGE_SAVE_NODE_ID = "11"       # SaveImage
-```
+1. Create your text-to-image workflow in ComfyUI (CLIP Text Encode positive +
+   negative, KSampler, VAEDecode, SaveImage)
+2. Save it in **API format** to `workflow/image/`
+3. Title-tag the key nodes so detection is exact
+4. Restart the web UI — the workflow appears in the selectors
 
 ## Recommended ComfyUI Workflows
 
@@ -165,26 +127,13 @@ CheckpointLoader (SDXL)
 
 ### Example 1: Use ComfyUI (Free)
 
-```bash
-python core/main.py
-
-# When prompted:
-Select mode [1/2]: 2
-
-Enter negative prompt (optional): blurry, low quality, distorted
-
-# Rest of pipeline continues normally
-```
+1. Create a new project and pick a ComfyUI **image workflow** in the dialog
+2. Set your negative prompt in the workflow or `config.py` (e.g. `blurry, low quality, distorted`)
+3. Generate images — each image is submitted to ComfyUI and downloaded to the project folder, at no API cost
 
 ### Example 2: Use Gemini (Default)
 
-```bash
-python core/main.py
-
-# When prompted:
-Select mode [1/2]: [press Enter]
-# Uses default (gemini)
-```
+Create a project with the default image engine (Gemini) — nothing else to configure.
 
 ### Example 3: Change Default in Config
 
@@ -192,8 +141,7 @@ Select mode [1/2]: [press Enter]
 # In config.py
 IMAGE_GENERATION_MODE = "comfyui"
 
-# Now every run uses ComfyUI by default
-python core/main.py
+# Now every new project uses ComfyUI by default
 ```
 
 ## Negative Prompts
@@ -217,48 +165,23 @@ low quality, blurry, noise, grain, artifacts, overexposed, underexposed, amateur
 
 **For ComfyUI Mode:**
 
-When selecting ComfyUI mode, you'll be prompted:
-```
-Enter negative prompt (optional, press Enter to skip):
-```
-
-Enter your negative prompt or press Enter to skip.
+Add the negative prompt to the workflow's negative CLIP Text Encode node (tag it
+`[negative]` so the compiler finds it), or rely on `DEFAULT_NEGATIVE_PROMPT` in
+`config.py`, which the compiler injects when the workflow has a `[negative]` node.
 
 ## Workflow Examples
 
 ### Complete Workflow with ComfyUI Images
 
-```bash
-# 1. Set default to ComfyUI (edit config.py)
-IMAGE_GENERATION_MODE = "comfyui"
-
-# 2. Run pipeline
-python core/main.py
-
-# 3. Select video config
-Total length: 60
-Shot length: 5
-
-# 4. Generate images (now using ComfyUI)
-# → Each image submitted to ComfyUI
-# → Downloaded to project folder
-# → No API cost!
-
-# 5. Render videos
-# → Uses ComfyUI images for Wan 2.2
-```
+1. Set the default to ComfyUI in `config.py`: `IMAGE_GENERATION_MODE = "comfyui"`
+2. Create a project in the web UI with total length 60 and shot length 5
+3. Generate images — each image is submitted to ComfyUI and downloaded to the project folder (no API cost)
+4. Render videos — Wan 2.2 uses the ComfyUI-generated images
 
 ### Hybrid Workflow
 
-```bash
-# Generate images with Gemini (fast, paid)
-# First run:
-IMAGE_GENERATION_MODE = "gemini"
-python core/main.py
-
-# Later, regenerate images with ComfyUI (free, local)
-# Use regeneration tool to re-render images (coming soon!)
-```
+- Generate images with Gemini (fast, paid) on the first pass
+- Later, regenerate any shot's image with ComfyUI (free, local) using the per-shot "regenerate image" button in the web UI
 
 ## Troubleshooting
 
@@ -272,26 +195,28 @@ curl http://127.0.0.1:8188/system_stats
 
 ### "Workflow not found"
 
-Check the path in `config.py`:
-```python
-IMAGE_WORKFLOW_PATH = "workflow/image_generation_workflow.json"
+The workflow file must be in `workflow/image/` (auto-discovered on startup):
+
+```bash
+ls workflow/image/
 ```
 
-Verify the file exists in the workflow folder.
+If you just added it, restart the web UI so it is picked up.
 
 ### "Node ID not found"
 
-Open your workflow in ComfyUI and find the correct node IDs:
-1. Right-click the node
-2. Select "Node ID for Save"
-3. Update the corresponding ID in `config.py`
+Node IDs are auto-detected from title tags or class types. If detection fails:
+
+1. Open the workflow in ComfyUI
+2. Title-tag the key nodes: `[positive]`, `[negative]`, `[ksampler]`, `[vae]`, `[save]`
+3. Save in API format and restart the web UI
 
 ### "Images not generating"
 
 Check:
 1. ComfyUI is running
 2. Workflow is valid
-3. Node IDs are correct
+3. Workflow / node detection succeeded (see "Node ID not found" above)
 4. ComfyUI console for errors
 
 ### "Slow image generation"
@@ -365,44 +290,41 @@ Optimize ComfyUI workflow:
 
 ### Switching Between Models
 
-```bash
-# For cinematic shots
-# Use Flux (slower, better quality)
-IMAGE_WORKFLOW_PATH = "workflow/images/flux_workflow.json"
-python core/main.py
+Change the active image workflow — workflows are auto-discovered from
+`workflow/image/` and selected by name:
 
-# For fast preview
-# Use SD 1.5 (faster, good enough)
-IMAGE_WORKFLOW_PATH = "workflow/images/sd15_workflow.json"
-python core/main.py
+```bash
+# .env — for cinematic shots (slower, better quality)
+IMAGE_WORKFLOW=flux2_hq
+
+# .env — for fast preview
+IMAGE_WORKFLOW=z_image_turbo_api
 ```
+
+You can also pick the image workflow per project in the web UI's new-project dialog.
 
 ### Custom Workflows per Project
 
 ```
 ├── workflow/image/
-|    ├── flux_workflow.json          # Portrait-heavy
-|    ├── sdxl_workflow.json          # General purpose
-|    ├── sd15_workflow.json          # Fast preview
-|    └── realistic_workflow.json     # Photorealistic
+|    ├── flux2_hq.json              # High quality
+|    ├── krea2_reference.json       # Reference-based (default)
+|    ├── z_image_turbo_api.json     # Fast preview
+|    └── flux_ipadapter_then.json   # Then Vs Now reference workflows
 ├── workflow/video/
-|    ├── wan22_workflow.json         # General purpose
-|    └── workflow/voice/
+|    └── wan22_workflow.json        # General purpose (default)
 └── workflow/voice/
-     └── tts_workflow_example.json   # General purpose
-
+     └── tts_workflow_example.json  # General purpose
 ```
 
-Update config.py to switch workflows:
-```python
-IMAGE_WORKFLOW_PATH = "workflow/flux_workflow.json"
-```
+Drop additional workflow JSONs into `workflow/image/`, tag their nodes, restart,
+and select them per project.
 
 ## Summary
 
-✅ **Dual Mode** - Choose Gemini or ComfyUI
-✅ **Interactive** - Easy mode selection at runtime
-✅ **Configurable** - Set default in config.py
+✅ **Multiple Modes** - Gemini, ComfyUI, GeminiWeb or Flow
+✅ **Per-Project Selection** - Pick the image engine in the new-project dialog
+✅ **Configurable** - Set the default via `.env` or `config.py`
 ✅ **Free Option** - ComfyUI generates locally (no API cost)
 ✅ **Flexible** - Switch anytime, use different models
 

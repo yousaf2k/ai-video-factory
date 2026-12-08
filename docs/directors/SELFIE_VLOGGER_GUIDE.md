@@ -9,13 +9,13 @@ The Selfie Vlogger directors create authentic, first-person vlog-style content w
 
 ### Story Director: `selfie_vlogger`
 
-- **Location**: `directors/story/selfie_vlogger.md`
+- **Location**: `directors/story/documentary/selfie_vlogger.md`
 - **Purpose**: Generates conversational, first-person vlog narratives
 - **Style**: Spontaneous, enthusiastic, authentic vlogger personality
 
-### Image Director: `selfie_vlogger`
+### Shots Director: `selfie_vlogger`
 
-- **Location**: `directors/image/selfie_vlogger.md`
+- **Location**: `directors/shots/selfie_vlogger.md`
 - **Purpose**: Creates GoPro selfie shot descriptions with ultra wide-angle aesthetics
 - **Style**: Action camera, handheld POV, fisheye distortion
 
@@ -33,12 +33,12 @@ STORY_DIRECTOR = "selfie_vlogger"
 SHOTS_DIRECTOR = "selfie_vlogger"
 ```
 
-### Option 2: Use On-Demand
+### Option 2: Select Per Project
 
-When prompted for director selection, specify:
+In the new-project dialog, pick:
 
 - Story director: `selfie_vlogger`
-- Image director: `selfie_vlogger`
+- Shots director: `selfie_vlogger`
 
 ## Camera Type
 
@@ -117,8 +117,8 @@ All image prompts include:
 
 You can modify the director behavior by editing:
 
-- `directors/story/selfie_vlogger.md` - Adjust vlogger personality and narration style
-- `directors/image/selfie_vlogger.md` - Modify shot types and camera specifications
+- `directors/story/documentary/selfie_vlogger.md` - Adjust vlogger personality and narration style
+- `directors/shots/selfie_vlogger.md` - Modify shot types and camera specifications
 - `config.py` - Change camera LoRA settings for selfie movement
 
 ## Tips for Best Results
@@ -131,20 +131,11 @@ You can modify the director behavior by editing:
 
 ## Sample Workflow
 
-```bash
-# 1. Set directors in config.py (or use on-demand)
-# 2. Run story generation
-python generate_story.py "Vlog about visiting a cat cafe for the first time"
-
-# 3. Generate shots with selfie vlogger image director
-python shot_planner.py
-
-# 4. Generate images with GoPro aesthetic
-python generate_images.py
-
-# 5. Render videos with handheld movement
-python render_videos.py
-```
+1. Create a project with the **selfie_vlogger** story director and the idea
+   *"Vlog about visiting a cat cafe for the first time"*
+2. Click **Generate Story** — the selfie vlogger shots director plans the selfie shots
+3. Generate images with the GoPro aesthetic (per shot or batch)
+4. Generate videos with handheld movement (per shot or via the queue)
 
 ## Troubleshooting
 
@@ -162,7 +153,7 @@ python render_videos.py
 
 **Issue**: No fisheye distortion in images
 
-- **Solution**: The selfie vlogger image director automatically includes fisheye specs - check prompts are being used correctly
+- **Solution**: The selfie vlogger shots director automatically includes fisheye specs - check prompts are being used correctly
 
 ## Next Steps
 

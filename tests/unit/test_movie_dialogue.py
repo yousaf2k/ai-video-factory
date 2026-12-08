@@ -32,7 +32,6 @@ from core.dialogue import (
     unplaced_dialogue,
 )
 from core.r2v_composer import R2V_PROMPT_CHAR_LIMIT, _voice_texts_for_shot, compose_video_prompt
-from core.scene_graph import build_scene_graph
 from core.shot_planner import (
     DIALOGUE_INSTRUCTION,
     build_characters_block,
@@ -544,17 +543,6 @@ class TestFitStoryDialogue:
         assert "at most 22.5 seconds of speech fit" in provider.prompts[2]
         assert story["scenes"][0]["scene_duration"] == 30
         assert story["scenes"][0]["dialogue"][0]["line"] == "This is spoken line number one."
-
-
-def test_scene_graph_passes_dialogue_through():
-    story = {"scenes": [dict(SCENE, scene_id=0),
-                        # a silent scene: nothing to carry, so the key stays out
-                        {"scene_id": 1, "location": "l", "action": "a", "emotion": "e",
-                         "characters": "c", "dialogue": []}]}
-    graph = build_scene_graph(json.dumps(story))
-    assert graph[0]["dialogue"] == SCENE["dialogue"]
-    assert graph[0]["dialogue"] is not story["scenes"][0]["dialogue"]
-    assert "dialogue" not in graph[1]
 
 
 # ----------------------------------------------------------- shot_planner

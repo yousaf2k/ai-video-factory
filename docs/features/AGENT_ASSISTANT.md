@@ -100,7 +100,7 @@ API keys/base URLs come from the regular Configuration page per provider.
 
 ### Tools (enable/disable)
 
-56 built-in tools grouped by category — toggle any of them in
+57 built-in tools grouped by category — toggle any of them in
 **Agent → Settings → Tools**. Dangerous tools (delete project/shot/scene/
 character/file) are hidden behind a master switch in **General**.
 
@@ -121,11 +121,33 @@ character/file) are hidden behind a master switch in **General**.
 | config | get_app_config, update_app_config |
 | assets | search_assets, read_asset_text, write_asset_text |
 | files | list_files, read_file, write_file, edit_file, delete_file†, search_files |
+| vision | view_image |
 | skills | list_skills, read_skill, read_skill_file |
 | system | get_project_overview |
 
 † dangerous — gated behind *Allow dangerous tools*.
 </details>
+
+### Vision (`view_image`)
+
+`view_image` gives the agent eyes: it loads an image (file path,
+project-media ref `p/<project_id>/<dir>/<file>`, or `shot_index` +
+`project_id` for a shot's current still), downscales it to
+`AGENT_VISION_MAX_PIXELS` and attaches it to the conversation, so the model
+can actually see and judge it (wrong character, watermark, bad composition…).
+Requirements and behaviour:
+
+- The configured provider must support vision — all ten do (DeepSeek needs a
+  V4.1+ vision model such as V4.1-Flash; older text-only models fail and the
+  agent falls back to text-only automatically).
+- Only the images viewed in the current turn travel with the prompt (max
+  `AGENT_VISION_MAX_IMAGES`, oldest dropped first); earlier turns keep only a
+  `[viewed image: <path>]` note.
+- The image bytes never enter the text transcript, the full wire-traffic log
+  (data-urls are redacted), the persisted conversation file, the WebSocket
+  events or MCP tool results — those carry a small note instead.
+- If the model/API rejects the images, the agent automatically retries
+  text-only and says so.
 
 ### File sandbox
 

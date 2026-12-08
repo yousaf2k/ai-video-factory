@@ -36,21 +36,20 @@ The `netflix_documentary` director creates gripping, binge-worthy dramatic docum
 
 ## Usage
 
-### Basic Usage
-```bash
-# Use the Netflix-style director
-python core/main.py --story-director netflix_documentary --idea "A small town where five people disappeared without trace"
-```
+### In the Web UI
+1. Create a new project and pick **netflix_documentary** as the story director
+2. Enter your idea, e.g. *"A small town where five people disappeared without trace"*
+3. Click **Generate Story**, then continue through scenes, shots, images and videos
 
-### With Custom Idea File
+### Via the REST API
 ```bash
-# Create idea file
-cat > my_netflix_idea.txt <<EOF
-An amateur astronomer receives a mysterious pattern from deep space. When it finally returns, the message is terrifying.
-EOF
-
-# Generate story
-python core/main.py --story-director netflix_documentary --idea-file my_netflix_idea.txt
+# Create the project with the Netflix-style director
+curl -X POST http://127.0.0.1:8000/api/projects \
+  -H "Content-Type: application/json" \
+  -d '{
+    "idea": "A small town where five people disappeared without trace",
+    "story_director": "netflix_documentary"
+  }'
 ```
 
 ### In Config
@@ -250,8 +249,7 @@ A family moves into a home where the previous owner vanished. They discover reco
 
 ## File Locations
 
-- **Director**: `directors/story/netflix_documentary.md`
-- **Examples**: `input/examples/netflix_style_ideas.md`
+- **Director**: `directors/story/documentary/netflix_documentary.md`
 - **Documentation**: `NETFLIX_DOCUMENTARY_DIRECTOR.md`
 
 ## Netflix Reference Style
@@ -288,9 +286,7 @@ Study these Netflix documentary patterns:
 
 ## See Also
 
-- `input/examples/netflix_style_ideas.md` - Example ideas crafted for this director
-- `IDEA_FILE_README.md` - How to use idea files
-- `LOGGING_README.md` - Understanding generated logs
+- [Example Prompts](#example-prompts) above - ideas crafted for this director
 
 ---
 **Related docs:** [Director authoring rules (AGENTS.md)](../../AGENTS.md) · [API Reference](../reference/API_REFERENCE.md) · [📚 Index](../DOCS_INDEX.md)

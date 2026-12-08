@@ -127,20 +127,29 @@ curl http://localhost:1234/v1/chat/completions \
 
 ### Configure AI Video Factory
 
-Edit `config.py`:
+Edit `.env` in the project root (or set the same values on the Web UI's
+**Configuration** page):
 
-```python
+```bash
 # Use LM Studio as LLM provider
-LLM_PROVIDER = "lmstudio"
+LLM_PROVIDER=lmstudio
 
 # LM Studio server URL (default: localhost)
-LMSTUDIO_BASE_URL = "http://localhost:1234"
+LMSTUDIO_BASE_URL=http://localhost:1234
 
-# Model to use (must match downloaded model name)
-LMSTUDIO_MODEL = "lmstudio-community/qwen2"
+# Model to use (must match a downloaded model name)
+LMSTUDIO_MODEL=lmstudio-community/qwen2
 ```
 
-### Environment Variables (Alternative)
+The provider catalog (endpoints and known models) lives in `models.json` — see the
+[LLM Providers guide](../guides/LLM_PROVIDERS.md). A non-empty `LMSTUDIO_BASE_URL`
+overrides the endpoint from that file, and slow hardware may want
+`LMSTUDIO_TIMEOUT=600`. The configured thinking level is passed through as
+`reasoning_effort` on `/v1/chat/completions` (Default sends nothing).
+
+### Process Environment Variables (Alternative)
+
+Because settings are read with `os.getenv`, process environment variables work too:
 
 ```bash
 # Windows PowerShell
@@ -173,7 +182,7 @@ curl http://localhost:1234/v1/models
 ### Test 2: Test Provider Factory
 
 ```bash
-cd C:\AI\ai_video_factory
+cd C:\AI\ai-video-factory
 python -c "from core.llm_engine import get_provider; p = get_provider('lmstudio'); print(f'Provider: {p.name}, Model: {p.model}')"
 
 # Expected output: Provider: LM Studio, Model: lmstudio-community/qwen2
@@ -282,24 +291,24 @@ taskkill /PID <PID> /F
 
 If LM Studio running on remote server:
 
-```python
-# config.py
-LMSTUDIO_BASE_URL = "http://192.168.1.100:1234"  # Remote server
+```bash
+# .env
+LMSTUDIO_BASE_URL=http://192.168.1.100:1234  # Remote server
 ```
 
 ### Model-Specific Configuration
 
-Different models for different tasks:
+Different models for different tasks (set in `.env` or on the Configuration page):
 
-```python
+```bash
 # For story generation (quality)
-LMSTUDIO_MODEL = "lmstudio-community/Meta-Llama-3-8B"
+LMSTUDIO_MODEL=lmstudio-community/Meta-Llama-3-8B
 
 # For rapid prototyping (speed)
-LMSTUDIO_MODEL = "lmstudio-community/Phi-3"
+LMSTUDIO_MODEL=lmstudio-community/Phi-3
 
 # For code-related tasks
-LMSTUDIO_MODEL = "lmstudio-community/CodeLlama-7B"
+LMSTUDIO_MODEL=lmstudio-community/CodeLlama-7B
 ```
 
 ### Context Window
@@ -415,7 +424,7 @@ POST /v1/embeddings
 1. ✅ Install LM Studio
 2. ✅ Download model (via UI)
 3. ✅ Start server (via UI or CLI)
-4. ✅ Configure AI Video Factory (`config.py`)
+4. ✅ Configure AI Video Factory (`.env` or the Configuration page)
 5. ✅ Test generation
 
 **Ready to use LM Studio!** 🎉
@@ -426,4 +435,4 @@ For more information:
 - Model Library: https://lmstudio.ai/models
 
 ---
-**Related docs:** [Setup Checklist](../getting-started/SETUP_CHECKLIST.md) · [Configuration Guide](../getting-started/CONFIGURATION.md) · [Quick Start](../getting-started/QUICK_START.md) · [📚 Index](../DOCS_INDEX.md)
+**Related docs:** [LLM Providers](../guides/LLM_PROVIDERS.md) · [Setup Checklist](../getting-started/SETUP_CHECKLIST.md) · [Configuration Guide](../getting-started/CONFIGURATION.md) · [Quick Start](../getting-started/QUICK_START.md) · [📚 Index](../DOCS_INDEX.md)

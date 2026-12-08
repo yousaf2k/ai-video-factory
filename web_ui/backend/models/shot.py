@@ -103,6 +103,15 @@ class UpdateShotRequest(BaseModel):
     music_prompt: Optional[str] = None
 
 
+class UpdateShotSettingsRequest(BaseModel):
+    """Request to update a single shot's user-defined settings.
+
+    Settings are authored by the user (never the LLM) and live in the project's
+    shots_settings.json, not in shots.json. Only supplied fields are changed.
+    """
+    shotbookmark: Optional[bool] = Field(default=None, description="Bookmark flag: marks the shot as a favourite so it can be filtered in the story editor")
+
+
 class RegenerateImageRequest(BaseModel):
     """Request to regenerate single shot image"""
     force: bool = Field(default=False, description="Force regeneration even if image exists")

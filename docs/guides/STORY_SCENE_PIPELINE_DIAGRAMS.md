@@ -2,15 +2,15 @@
 
 > 📚 [Docs Index](../DOCS_INDEX.md) › Guides › Story & Scene Generation Pipeline — Diagrams
 
-Diagrams for pipeline steps 2–4 — **story → scene graph → shot planning** — with every LLM call marked. Image, video and narration generation and the Agent Assistant are out of scope.
+Diagrams for the **story → shot planning** stages — with every LLM call marked. Image, video and narration generation and the Agent Assistant are out of scope.
 
 The diagrams are Mermaid: GitHub and VS Code's Mermaid preview render them. Line numbers refer to the working tree at the time of writing and drift as the code changes.
 
-**How to read them.** Diagram 3 is the one-page overview. Diagrams 4–8 zoom into one stage each as flow diagrams; diagrams 9 and 10 show the same stages as sequence diagrams. The LLM call IDs (S1–S7, P1–P4) are the same everywhere and are defined in section 1. In the flow diagrams yellow nodes talk to the LLM. In the sequence diagrams a yellow band is an LLM call, and a pink background means the call only happens when the check before it fails.
+**How to read them.** Diagram 3 is the one-page overview. Diagrams 4–7 zoom into one stage each as flow diagrams; diagrams 8 and 9 show the same stages as sequence diagrams. The LLM call IDs (S1–S7, P1–P4) are the same everywhere and are defined in section 1. In the flow diagrams yellow nodes talk to the LLM. In the sequence diagrams a yellow band is an LLM call, and a pink background means the call only happens when the check before it fails.
 
 ## 1. Every LLM call in this part of the pipeline
 
-There are 11 call sites — 7 in the story engine, 4 in the shot planner. `build_scene_graph` (step 3) has none.
+There are 11 call sites — 7 in the story engine, 4 in the shot planner.
 
 | ID | Call site | Runs when | Thinking |
 |----|-----------|-----------|----------|
@@ -50,13 +50,11 @@ flowchart TD
 
     subgraph ENTRY["Entry points"]
         direction LR
-        CLI["CLI — core/main.py<br/>STEP 2 → 3 → 4"]
         WEB1["Web UI<br/>POST …/story/generate<br/>new project · regenerate story"]
         WEB2["Web UI<br/>POST …/shots/replan<br/>whole story · one scene"]
     end
 
     IDEA --> ROUTE
-    CLI --> ROUTE
     WEB1 --> ROUTE
 
     ROUTE{"Which story builder?"}
@@ -73,12 +71,10 @@ flowchart TD
     TVN --> READY["Shots are already planned<br/>scene graph and shot planner are skipped"]
 
     B --> STORY[["story.json"]]
-    STORY -->|"CLI · STEP 3"| G["build_scene_graph()<br/>NO LLM CALL<br/>detail in diagram 6"]
     STORY -->|"Web · /shots/replan<br/>hands story.json to the planner as is"| PLAN
-    G -->|"CLI · STEP 4<br/>scenes = graph, plus the story characters"| PLAN
     WEB2 --> PLAN
 
-    PLAN["plan_shots()<br/>one call per batch — P1 or P2<br/>conditional repairs — P3, P4<br/>detail in diagrams 7 and 8"]
+    PLAN["plan_shots()<br/>one call per batch — P1 or P2<br/>conditional repairs — P3, P4<br/>detail in diagrams 6 and 7"]
 
     READY --> SHOTS[["shots.json"]]
     PLAN --> SHOTS
@@ -89,7 +85,7 @@ flowchart TD
     classDef pure fill:#f1f5f9,stroke:#64748b,color:#0f172a
     class S6,S7,B,PLAN llm
     class IDEA,STORY,SHOTS io
-    class TVN,READY,G pure
+    class TVN,READY pure
 ```
 
 Yellow nodes talk to the LLM, grey nodes are pure Python, green nodes are inputs and files.
@@ -181,46 +177,7 @@ flowchart TD
     class DUR,FIN,NORM,S4M,S5M,MERGED pure
 ```
 
-## 6. Flow diagram — scene graph (`build_scene_graph`)
-
-Pure Python: it only reshapes `story.json` into the list the shot planner receives. No LLM call is made here.
-
-```mermaid
-flowchart TD
-    IN(["story.json — JSON string or dict"]) --> KIND{"input shape?"}
-    KIND -->|dict| D["scenes = story.get('scenes', [])"]
-    KIND -->|list| L{"first item?"}
-    L -->|"scene objects — location, action"| L1["use the list as the scenes"]
-    L -->|"a story object holding 'scenes'"| L2["scenes = the first item's scenes"]
-    L -->|"anything else"| L3["treat the list as the scenes"]
-    D --> NEXT
-    L1 --> NEXT
-    L2 --> NEXT
-    L3 --> NEXT
-
-    NEXT{"more scenes?"}
-    NEXT -->|no| OUT(["scene graph — a list of scene entries<br/>NO LLM CALL"])
-    NEXT -->|yes| ISDICT{"scene is a dict?"}
-    ISDICT -->|"no — a string or something else"| SKIP1["skip it · log a warning"]
-    ISDICT -->|yes| FIELDS{"at least one of<br/>location · action · emotion · characters?"}
-    FIELDS -->|no| SKIP2["skip it · log a warning"]
-    FIELDS -->|yes| ENTRY["copy into a graph entry:<br/>id = position in the list<br/>location · action · emotion · characters<br/>narration · music_prompt<br/>dialogue — only when the scene has one"]
-    SKIP1 --> AGAIN["next scene"]
-    SKIP2 --> AGAIN
-    ENTRY --> AGAIN
-    AGAIN --> NEXT
-
-    classDef io fill:#ecfccb,stroke:#4d7c0f,color:#1a2e05
-    classDef pure fill:#f1f5f9,stroke:#64748b,color:#0f172a
-    classDef warn fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
-    class IN,OUT io
-    class SKIP1,SKIP2 warn
-    class D,L1,L2,L3,ENTRY,AGAIN pure
-```
-
-The entries carry only the fields listed above — no `scene_duration`, `scene_name` or `set_prompt`. On the CLI this is what the shot planner receives (see [section 11](#11-cli-vs-web-ui)).
-
-## 7. Flow diagram — shot planning: scheduling the batches
+## 6. Flow diagram — shot planning: scheduling the batches
 
 `plan_shots(scene_graph, max_shots, shots_director, shots_per_scene, max_shot_duration, video_generation_type, r2v_mode)` prepares one planning instruction, then plans the scenes one batch at a time.
 
@@ -260,9 +217,9 @@ flowchart TD
     class PREP,DUR,EVEN,NPER,FREE,TUNE,SPLIT,MERGE pure
 ```
 
-Every batch then runs the routine in diagram 8.
+Every batch then runs the routine in diagram 7.
 
-## 8. Flow diagram — shot planning: inside one batch
+## 7. Flow diagram — shot planning: inside one batch
 
 The batch body is the same whether there is one batch or many: plan, parse, then repair what the checks reject.
 
@@ -304,7 +261,7 @@ flowchart TD
     class A1,A2,PARSE,VALID,P3V,COVER,REWRITE,SPLICE,REBAL pure
 ```
 
-## 9. Sequence diagram — story generation
+## 8. Sequence diagram — story generation
 
 S1 is drawn in full — request, streaming, logging. The later calls repeat the same wire sequence and are abbreviated.
 
@@ -316,7 +273,7 @@ sequenceDiagram
     participant P as LLM provider
     participant API as LLM API
 
-    Note over C,SE: Caller — CLI main.py STEP 2<br/>Web POST /story/generate
+    Note over C,SE: Caller — Web UI<br/>POST /story/generate
     Note over P,API: llm_engine.py · model from models.json<br/>thinking switched off for every call below
 
     C->>+SE: build_story(idea, director, …)
@@ -407,26 +364,20 @@ sequenceDiagram
     deactivate SE
 ```
 
-## 10. Sequence diagram — scene graph and shot planning
+## 9. Sequence diagram — shot planning
 
-The scene graph step makes no LLM call. Shot planning makes one planning call per batch, then at most one repair call per failed check.
+Shot planning makes one planning call per batch, then at most one repair call per failed check.
 
 ```mermaid
 sequenceDiagram
     participant C as Caller
-    participant SG as scene_graph.py
     participant SP as shot_planner.py
     participant DL as director_loader.py
     participant P as LLM provider
     participant API as LLM API
 
-    Note over C,SG: Caller — CLI main.py<br/>STEP 3-4 · Web /shots/replan<br/>STEP 3 — scene graph, no LLM call
-    Note over SP,API: STEP 4 — thinking at the configured level
-
-    C->>+SG: build_scene_graph(story_json)
-    Note over C,SG: CLI only — the web path skips this step
-    SG->>SG: accept a dict or a list<br/>skip unusable scenes<br/>copy the fields
-    SG-->>-C: scene graph entries
+    Note over C,SP: Caller — Web UI<br/>POST /shots/replan<br/>story.json passed to the planner as is
+    Note over SP,API: thinking at the configured level
 
     C->>+SP: plan_shots(scenes, shots_director, …)
     SP->>SP: scene_id = position<br/>canonicalize_scene_cast()<br/>base_override for r2v / t2v
@@ -517,15 +468,14 @@ sequenceDiagram
     deactivate SP
 ```
 
-## 11. CLI vs Web UI
+## 10. Web UI entry points
 
-Both entry points share the story builders and the shot planner. They differ in how the scene graph is used.
+The story builders and the shot planner are shared by all web entry points.
 
-| Step | CLI — `core/main.py` | Web UI |
-|------|----------------------|--------|
-| Story | STEP 2 calls `build_story`, `build_story_then_vs_now` or `build_story_asmr_glass_cutting`, then `save_story` | `POST /api/projects/ID/story/generate` calls the same builders, then `save_story`. ThenVsNow and ASMR projects also build their story inside project creation (`project_service.create_project`) |
-| Scene graph | STEP 3 calls `build_scene_graph` and passes the graph plus the story's characters to the planner | Not called — `replan_shots` passes `story.json` to `plan_shots` as is |
-| Shot planning | STEP 4 calls `plan_shots_with_cast` | `POST /api/projects/ID/shots/replan` → `replan_shots` → `plan_shots` in a worker thread, for the whole story or one scene (`scene_id`) |
-| Planning mode | Graph entries carry no `scene_duration`, so the planner is never duration-driven — it follows `--max-shots` / `--shots-per-scene` | Scenes keep their `scene_duration`, so duration-driven planning applies |
+| Step | Web UI |
+|------|--------|
+| Story | `POST /api/projects/ID/story/generate` calls `build_story`, `build_story_then_vs_now` or `build_story_asmr_glass_cutting`, then `save_story`. ThenVsNow and ASMR projects also build their story inside project creation (`project_service.create_project`) |
+| Shot planning | `POST /api/projects/ID/shots/replan` → `replan_shots` → `plan_shots` in a worker thread, for the whole story or one scene (`scene_id`) — `story.json` is passed to the planner as is |
+| Planning mode | Scenes keep their `scene_duration`, so duration-driven planning applies; max shots / shots-per-scene come from the project settings |
 
-After planning, both paths merge the shots' prop names into `story.props` (`sync_story_props`). The CLI also runs `enhance_motion_prompts_with_triggers`; the web path re-attaches the characters' reference images to the new shots.
+After planning, the web path merges the shots' prop names into `story.props` (`sync_story_props`) and re-attaches the characters' reference images to the new shots.

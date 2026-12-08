@@ -52,8 +52,12 @@ logger = get_logger(__name__)
 
 # Model names as shown in Flow's model picker (screenshot/i18n verified)
 FLOW_MODEL_CHOICES = ["Nano Banana Pro", "Nano Banana 2 Lite", "Nano Banana 2.1"]
-# Aspect ratios Flow supports in the settings popover (exact button labels)
-FLOW_ASPECT_RATIOS = ["16:9", "4:3", "1:1", "3:4", "9:16"]
+# Aspect ratios Flow supports in the settings aspect-ratio menu/dialog
+FLOW_ASPECT_RATIOS = [
+    "16:9", "4:3", "1:1", "3:4", "9:16",
+    "21:9", "3:2", "2:3", "5:4", "4:5",
+    "4:1", "1:4", "8:1", "1:8",
+]
 # Outputs-per-prompt buttons (x1 is Flow's default; we keep it unless told else)
 FLOW_OUTPUT_CHOICES = ["x1", "x2", "x3", "x4"]
 # Workspace key for generations started without a project title (callers that
@@ -785,10 +789,13 @@ _SETTINGS_OPEN_JS = r"""() => {
     .filter(e => e.offsetParent && e.getClientRects().length > 0)
     .map(e => norm(e.textContent));
   const endsWithAny = (list) => btns.some(t => list.some(w => t === w || t.endsWith(w)));
+  const hasArTrigger = Array.from(document.querySelectorAll(
+    'button.aspect-ratio-menu-trigger, button[aria-label^="Aspect ratio" i]'
+  )).some(e => e.offsetParent || e.getClientRects().length > 0);
   const arCount = ['16:9', '4:3', '1:1', '3:4', '9:16'].filter(ar => btns.some(t => t === ar || t.endsWith(ar))).length;
   const outCount = ['x1', 'x2', 'x3', 'x4'].filter(x => btns.includes(x)).length;
   const hasTabs = endsWithAny(['image']) && endsWithAny(['video']);
-  return arCount >= 3 || outCount >= 3 || hasTabs;
+  return hasArTrigger || arCount >= 3 || outCount >= 3 || hasTabs;
 }"""
 
 
@@ -861,6 +868,7 @@ _POPOVER_CONTROLS_JS = r"""() => {
       return {
         text: norm(e.textContent).slice(0, 80),
         aria: norm(e.getAttribute('aria-label') || ''),
+        haspopup: norm(e.getAttribute('aria-haspopup') || ''),
         pressed: e.getAttribute('aria-pressed'),
         checked: e.getAttribute('aria-checked'),
         state: e.getAttribute('data-state') || '',
@@ -961,6 +969,83 @@ def _select_media_type_image(page, controls) -> bool:
     return False
 
 
+_ASPECT_RATIO_TOKEN_RE = re.compile(r'(?<!\d)(\d+:\d+)(?!\d)')
+
+_MARK_ASPECT_RATIO_TRIGGER_JS = r"""() => {
+  const norm = (s) => (s || '').replace(/[^\x00-\x7F]+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+  const vis = (e) => !!(e && (e.offsetParent || e.getClientRects().length > 0));
+  const byAttr = Array.from(document.querySelectorAll(
+    'button.aspect-ratio-menu-trigger, button[aria-label^="Aspect ratio" i], [role="button"][aria-label^="Aspect ratio" i]'
+  )).find(vis);
+  if (byAttr) {
+    byAttr.setAttribute('data-avf-click', '1');
+    return true;
+  }
+  const ratioRe = /(^|[^0-9])\d+:\d+($|[^0-9])/;
+  const fallback = Array.from(document.querySelectorAll('button, [role="button"]'))
+    .filter(vis)
+    .find(e => {
+      const t = norm(e.textContent);
+      return (e.getAttribute('aria-haspopup') === 'menu' || t.includes('arrow_drop_down')) && ratioRe.test(t);
+    });
+  if (!fallback) return false;
+  fallback.setAttribute('data-avf-click', '1');
+  return true;
+}"""
+
+_MARK_ASPECT_RATIO_MENU_ITEM_JS = r"""(wanted) => {
+  const norm = (s) => (s || '').replace(/[^\x00-\x7F]+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+  const vis = (e) => !!(e && (e.offsetParent || e.getClientRects().length > 0));
+  const esc = wanted.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const ratioRe = new RegExp('(^|[^0-9])' + esc + '($|[^0-9])');
+  const isTrigger = (e) =>
+    (e.classList && e.classList.contains('aspect-ratio-menu-trigger')) ||
+    norm(e.getAttribute('aria-label') || '').startsWith('aspect ratio');
+  const matches = (e) => {
+    if (!vis(e) || isTrigger(e)) return false;
+    const t = norm(e.textContent);
+    const aria = norm(e.getAttribute('aria-label') || '');
+    return ratioRe.test(t) || ratioRe.test(aria);
+  };
+  const selectors = [
+    '.aspect-ratio-menu-panel button, .aspect-ratio-menu-panel [role="menuitemradio"], .aspect-ratio-menu-panel [role="menuitem"], .aspect-ratio-menu-panel [role="option"]',
+    '[role="menu"] [role="menuitemradio"], [role="menu"] [role="menuitem"], [role="menu"] button, [role="listbox"] [role="option"], [role="dialog"] button, .mat-mdc-menu-panel button',
+  ];
+  for (const sel of selectors) {
+    const hit = Array.from(document.querySelectorAll(sel)).find(matches);
+    if (hit) {
+      hit.setAttribute('data-avf-click', '1');
+      return true;
+    }
+  }
+  return false;
+}"""
+
+
+def _extract_aspect_ratio(text: str) -> Optional[str]:
+    """Extract an aspect-ratio token like '16:9' from a trigger label or aria
+    ('Aspect ratio: 16:9', '16:9arrow_drop_down', '9:16 Stories')."""
+    if not text:
+        return None
+    m = _ASPECT_RATIO_TOKEN_RE.search(text)
+    return m.group(1) if m else None
+
+
+def _find_aspect_ratio_trigger(controls: List[dict]) -> Optional[dict]:
+    """Find the aspect-ratio click-dialog/menu trigger button in Flow's
+    settings popover (button.aspect-ratio-menu-trigger / aria 'Aspect ratio: ...')."""
+    for c in controls:
+        cls = c.get('cls') or ''
+        aria = c.get('aria') or ''
+        if 'aspect-ratio-menu-trigger' in cls or aria.startswith('aspect ratio'):
+            return c
+    for c in controls:
+        text = c.get('text') or ''
+        if (c.get('haspopup') == 'menu' or 'arrow_drop_down' in text) and _extract_aspect_ratio(text):
+            return c
+    return None
+
+
 def _select_aspect_ratio(page, aspect_ratio: str) -> bool:
     if not aspect_ratio:
         aspect_ratio = getattr(config, 'IMAGE_ASPECT_RATIO', '16:9')
@@ -970,6 +1055,54 @@ def _select_aspect_ratio(page, aspect_ratio: str) -> bool:
         ar = "16:9"
 
     controls = page.evaluate(_POPOVER_CONTROLS_JS) or []
+
+    # Current Flow UI: aspect ratio is a menu/dialog trigger button inside the
+    # settings popover ('Aspect ratio: 16:9' -> opens .aspect-ratio-menu-panel).
+    trigger = _find_aspect_ratio_trigger(controls)
+    if trigger is not None:
+        current = (
+            _extract_aspect_ratio(trigger.get('aria') or '')
+            or _extract_aspect_ratio(trigger.get('text') or '')
+        )
+        if current == ar:
+            logger.info(f"Flow aspect ratio already {ar}; skipping")
+            return True
+
+        logger.info(f"Switching Flow aspect ratio from '{current or trigger.get('text')}' to '{ar}'")
+        if page.evaluate(_MARK_ASPECT_RATIO_TRIGGER_JS):
+            clicked_trigger = _real_click_marked(page, timeout_ms=5000)
+        else:
+            clicked_trigger = _click_popover_button(page, trigger)
+        if not clicked_trigger:
+            logger.warning("Failed to open Flow aspect ratio dialog/menu")
+            return False
+        time.sleep(1.2)
+
+        if not page.evaluate(_MARK_ASPECT_RATIO_MENU_ITEM_JS, ar):
+            logger.warning(f"Aspect ratio option '{ar}' not found in Flow aspect ratio dialog/menu")
+            page.keyboard.press("Escape")
+            time.sleep(0.5)
+            return False
+        if not _real_click_marked(page, timeout_ms=5000):
+            logger.warning(f"Failed to click aspect ratio option '{ar}'")
+            page.keyboard.press("Escape")
+            time.sleep(0.5)
+            return False
+        time.sleep(1.0)
+
+        controls_after = page.evaluate(_POPOVER_CONTROLS_JS) or []
+        trigger_after = _find_aspect_ratio_trigger(controls_after)
+        after_ar = (
+            _extract_aspect_ratio(trigger_after.get('aria') or '')
+            or _extract_aspect_ratio(trigger_after.get('text') or '')
+        ) if trigger_after else None
+        if after_ar == ar:
+            logger.info(f"Flow aspect ratio set to {ar}")
+            return True
+        logger.warning(f"Flow aspect ratio switch did not verify (trigger shows '{after_ar or '?'}')")
+        return True
+
+    # Legacy Flow UI fallback: inline aspect-ratio toggle buttons in the popover
     target = _find_control(controls, lambda c: _control_text_matches(c, ar))
     if target is None:
         logger.warning(f"Aspect ratio button '{ar}' not found in popover")

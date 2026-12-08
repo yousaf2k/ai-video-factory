@@ -3,64 +3,97 @@
 > 📚 [Docs Index](../DOCS_INDEX.md) › Getting Started › Configuration Guide
 ## Overview
 
-The AI Video Factory is configured through `config.py`, which contains all settings for API keys, model choices, workflow paths, and generation parameters.
+The AI Video Factory is configured through three places:
 
-## Configuration File Location
-
-```
-config.py (root directory)
-```
+- **`.env`** (project root) — API keys and runtime overrides; the Web UI's
+  **Configuration** page edits it for you.
+- **`config.py`** — defaults for generation parameters, workflow selection, LoRA
+  mappings, paths.
+- **`models.json`** — the LLM provider registry: endpoints, API names and the model
+  catalog (see the [LLM Providers guide](../guides/LLM_PROVIDERS.md)).
 
 ## Configuration Sections
 
-### 1. Gemini API Configuration
+### 1. LLM Provider Configuration
 
-```python
-# Get your API key from: https://ai.google.dev/
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "your_api_key_here")
+The active provider is `LLM_PROVIDER` (default `gemini`), set on the Configuration
+page or in `.env`. Endpoints and the model catalog come from `models.json`; API keys
+live in `.env` (optionally encrypted):
 
-# Text generation model (for story, shots, etc.)
-GEMINI_TEXT_MODEL = "gemini-2.0-flash"
-
-# Image generation model (NanoBanana Pro)
-GEMINI_IMAGE_MODEL = "gemini-3-pro-image-preview"
+```bash
+# .env
+LLM_PROVIDER=gemini
+GEMINI_API_KEY="..."           # referenced by models.json as ${GEMINI_API_KEY}
 ```
 
-**Settings:**
-
-- `GEMINI_API_KEY`: Your Google Gemini API key
-- `GEMINI_TEXT_MODEL`: Model for text generation (story, scene graph, shots)
-- `GEMINI_IMAGE_MODEL`: Model for image generation
+Supported: `gemini`, `openai`, `anthropic`, `zhipu`, `deepseek`, `qwen`, `kimi`,
+`ollama`, `lmstudio`, `strata` — full details, thinking control and overrides in the
+[LLM Providers guide](../guides/LLM_PROVIDERS.md).
 
 ### 2. ComfyUI Configuration
 
 ```python
-# ComfyUI server URL
+# ComfyUI server URL (default server; more servers on the Configuration page)
 COMFY_URL = "http://127.0.0.1:8188"
 
-# Path to your Wan 2.2 workflow template
-WORKFLOW_PATH = "workflow/video/wan22_workflow.json"
-
-# Node IDs in your workflow
-LOAD_IMAGE_NODE_ID = "97"
-MOTION_PROMPT_NODE_ID = "93"
-WAN_VIDEO_NODE_ID = "98"
+# Active video workflow (must exist in VIDEO_WORKFLOWS)
+VIDEO_WORKFLOW = "wan22_workflow"
 ```
 
-**Important:** These node IDs must match your actual ComfyUI workflow. To find node IDs:
+**Workflows and node IDs are auto-discovered.** `workflow/video/` and
+`workflow/image/` are scanned on startup; node IDs are detected from title tags
+(`[prompt]`, `[image_in]`, `[video_out]`, `[seed]`, `[ref_N]` for video;
+`[positive]`, `[negative]`, `[ksampler]`, `[vae]`, `[save]` for images) or, when a
+node is untagged, from class-type heuristics. There are no global node-ID settings
+to maintain in `config.py` — to add a workflow, drop the JSON (API format
+preferred) into the folder, optionally tag its nodes, and restart; it then appears
+in the workflow selectors.
 
-1. Open your workflow in ComfyUI
-2. Right-click on a node → "Node ID for Save"
-3. Update the corresponding ID in config.py
+#### Multiple ComfyUI Servers
+
+One ComfyUI machine is the default setup. To render on several at once — the
+queue then spreads the work over them the same way it does over Gemini Web
+sessions — manage them under **Configuration → ComfyUI Servers** in the Web UI
+(or through `/api/config/comfyui-servers`, see the
+[API Reference](../reference/API_REFERENCE.md)):
+
+| Setting | What it does |
+|---|---|
+| URL | Where the server listens, e.g. `http://192.168.1.50:8188` |
+| Concurrent requests | How many prompts this server runs at the same time |
+| Generate for | Checkboxes for what the server renders: All, Images, Video, Audio (sound FX + ComfyUI TTS), Backgrounds, Music. Items only go to servers allowed for their type — e.g. the fast machine for video, the other one for images and music. |
+| Enabled | A disabled server is skipped but keeps its settings. Toggle it in the server list. |
+| Output / Input folder | Only needed when a folder is not found automatically. Leave both empty for a server on another computer. |
+
+- The **Default** server is the `.env` setup: editing its URL, folders or
+  concurrency writes `COMFY_URL`, `COMFY_OUTPUT_DIR`, `COMFY_INPUT_DIR` and
+  `CONCURRENT_COMFYUI_LIMIT` back to `.env`. It can be disabled, not deleted.
+- Other servers are stored in `comfyui_servers.json` next to `.env`
+  (machine-specific, not committed).
+- **Test Connection** checks a saved server or the URL typed in the dialog and
+  reports GPU, VRAM and queue depth. The server list shows the same details live.
+- **Routing**: each queued item goes to the server with the most free slots
+  among the enabled, online servers allowed for its asset type. When none
+  qualifies the item waits, and the Queue page says why — "all ComfyUI servers
+  for Video are busy", "… are offline", or "no enabled ComfyUI server is
+  configured for Video generation". A server that drops a connection is skipped
+  for 15 seconds before it is probed again.
+- **Files**: results are read straight from the server's output folder when
+  this machine can reach it, otherwise they are downloaded from the server.
+  Input images are copied into its input folder when that is reachable, or
+  uploaded through its API.
+- **Cancel and resume**: a queue item remembers its server and prompt id, so
+  cancelling a shot stops only its own render, and an item still rendering
+  after a backend restart is picked up again instead of starting over.
 
 ### 3. Image Generation Configuration
 
 ```python
-# Image generation mode: "gemini" or "comfyui"
-IMAGE_GENERATION_MODE = "gemini"
+# Image generation mode: "gemini", "comfyui", "geminiweb" or "flow"
+IMAGE_GENERATION_MODE = "comfyui"
 
-# Active image workflow (for ComfyUI mode)
-IMAGE_WORKFLOW = "flux"
+# Active image workflow (for ComfyUI mode; must exist in IMAGE_WORKFLOWS)
+IMAGE_WORKFLOW = "krea2_reference"
 
 # Default negative prompt for ComfyUI image generation
 DEFAULT_NEGATIVE_PROMPT = "blurry, low quality, distorted, deformed, ..."
@@ -75,64 +108,35 @@ IMAGES_OUTPUT_DIR = "output/generated_images"
 IMAGE_ASPECT_RATIO = "16:9"
 
 # Image resolution (options: "512", "1024", "1280", "2048")
-IMAGE_RESOLUTION = "1280"
+IMAGE_RESOLUTION = "2048"
 ```
 
-#### Image Workflows System
+#### Image Workflows
 
-The `IMAGE_WORKFLOWS` configuration allows you to define multiple ComfyUI image generation workflows and easily switch between them:
+ComfyUI image workflows are **auto-discovered** from `workflow/image/` — every
+`*.json` becomes an entry in `IMAGE_WORKFLOWS`, with its node IDs detected from
+title tags (`[positive]`, `[negative]`, `[ksampler]`, `[vae]`, `[save]`;
+IPAdapter flows use `[reference]` / `[ipadapter]`) or class-type heuristics. The
+repo ships Flux, Flux 2, Krea 2 reference, HiDream, Z-Image Turbo and IPAdapter
+(Then/Now) workflows.
 
-```python
-IMAGE_WORKFLOWS = {
-    "flux": {
-        "workflow_path": "workflow/image/flux.json",
-        "text_node_id": "6",
-        "neg_text_node_id": None,
-        "ksampler_node_id": "13",
-        "vae_node_id": "8",
-        "save_node_id": "9",
-        "description": "Flux model for high-quality image generation"
-    },
-    "sdxl": {
-        "workflow_path": "workflow/image/sdxl.json",
-        "text_node_id": "6",
-        "neg_text_node_id": "7",
-        "ksampler_node_id": "13",
-        "vae_node_id": "8",
-        "save_node_id": "9",
-        "description": "SDXL model for image generation"
-    }
-}
+**To add a workflow:**
+
+1. Create your ComfyUI workflow and save it (API format preferred) to `workflow/image/`
+2. Optionally title-tag its nodes so detection is exact
+3. Restart the web UI — pick it in the new-project dialog, or set the default:
+
+```bash
+# .env
+IMAGE_WORKFLOW=krea2_reference
 ```
-
-**Workflow Parameters:**
-
-- `workflow_path`: Path to the ComfyUI workflow JSON file
-- `text_node_id`: Node ID for positive prompt (CLIPTextEncode)
-- `neg_text_node_id`: Node ID for negative prompt (or None if not used)
-- `ksampler_node_id`: Node ID for the sampler (KSampler/SamplerCustomAdvanced)
-- `vae_node_id`: Node ID for VAE decoder
-- `save_node_id`: Node ID for SaveImage node
-- `description`: Human-readable description of the workflow
-
-**To switch workflows:**
-
-```python
-# In config.py
-IMAGE_WORKFLOW = "flux"  # or "sdxl", "flux2", etc.
-```
-
-**Adding a new workflow:**
-
-1. Create your ComfyUI workflow and save it to `workflow/image/`
-2. Find the node IDs (right-click node → "Node ID for Save")
-3. Add entry to `IMAGE_WORKFLOWS` in config.py
-4. Set `IMAGE_WORKFLOW` to your new workflow name
 
 **Modes:**
 
-- `gemini`: Use Gemini API for image generation
-- `comfyui`: Use ComfyUI with Flux/SDXL models
+- `gemini`: Gemini API image generation
+- `comfyui`: ComfyUI with the selected workflow
+- `geminiweb`: browser automation of `gemini.google.com` (no API key)
+- `flow`: browser automation of `flow.google.com` — see [Flow Image](../features/FLOW_IMAGE.md)
 
 **Aspect Ratios:**
 
@@ -146,7 +150,7 @@ IMAGE_WORKFLOW = "flux"  # or "sdxl", "flux2", etc.
 
 ```python
 # Default video length per shot (in seconds)
-DEFAULT_SHOT_LENGTH = 6.0
+DEFAULT_SHOT_LENGTH = 5.0
 
 # Maximum number of shots to generate (for testing)
 # Set to 0 for no limit
@@ -165,7 +169,7 @@ MOVIE_DIALOGUE_SHARE = 0.40
 MOVIE_NARRATION_SHARE = 0.15
 
 # Video rendering timeout (in seconds)
-VIDEO_RENDER_TIMEOUT = 1800  # 30 minutes
+VIDEO_RENDER_TIMEOUT = 900  # 15 minutes
 ```
 
 **Settings:**
@@ -204,19 +208,18 @@ CAMERA_LORA_MAPPING = {
 ### 6. Director Configuration
 
 ```python
-# Story generation director
+# Default story generation director
 STORY_DIRECTOR = "default"
 
-# Shots director (for image and motion prompts)
+# Default shots director (for image and motion prompts)
 SHOTS_DIRECTOR = "default"
-
-# Narration director
-NARRATION_DIRECTOR = "default"
 ```
 
-**Directors** are prompt templates stored in `directors/{type}/{name}.txt`
-
-Available directors depend on files in the directors folder.
+**Directors** are prompt templates stored as `.md` files under `directors/story/`
+and `directors/shots/` (with subdirectory families such as `asmr/`,
+`documentary/`, `movie/`, `then_vs_now/`, `cameras/`, `styles/`). They are
+selected per project in the new-project dialog and can be created on the
+Directors page.
 
 ### 7. Narration/TTS Configuration
 
@@ -234,9 +237,7 @@ TTS_METHOD = "local"
 - `comfyui`: ComfyUI TTS workflow
 - `elevenlabs`: ElevenLabs API (requires API key)
 
-### 8. ElevenLabs Configuration
-
-```python
+### 8. ElevenLabs Configuration```python
 # Get your API key from: https://elevenlabs.io/app/settings/api-keys
 ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_API_KEY", "")
 
@@ -250,16 +251,6 @@ ELEVENLABS_MODEL = "eleven_multilingual_v2"
 ELEVENLABS_STABILITY = 0.5   # 0.0 to 1.0
 ELEVENLABS_SIMILARITY = 0.75 # 0.0 to 1.0
 ```
-
-### 9. Workflow Execution Mode
-
-```python
-# Step progression mode: "auto" or "manual"
-AUTO_STEP_MODE = True  # True = auto, False = manual
-```
-
-- `auto`: Automatically proceed to next step after completion
-- `manual`: Stop after each step, require user to continue
 
 ## Helper Functions
 
@@ -287,24 +278,31 @@ width, height = calculate_image_dimensions("9:16", "720")
 
 ## Environment Variables
 
-Some settings can be overridden with environment variables:
+Most settings are read from the environment first (via `os.getenv`), so they can be
+overridden in `.env` at the project root without touching `config.py`:
 
 ```bash
-# Gemini API
-export GEMINI_API_KEY="your_api_key"
-
-# ElevenLabs API
-export ELEVENLABS_API_KEY="your_api_key"
+# .env
+LLM_PROVIDER=gemini
+GEMINI_API_KEY="..."            # or any provider key: OPENAI_API_KEY, ZHIPU_API_KEY, ...
+IMAGE_GENERATION_MODE=comfyui
+IMAGE_WORKFLOW=krea2_reference
+VIDEO_WORKFLOW=wan22_workflow
+COMFY_URL=http://127.0.0.1:8188
 ```
+
+The Web UI's **Configuration** page edits `.env` for you (API keys, provider/model,
+ComfyUI servers, generation limits, TTS settings, …). API keys can be stored
+encrypted in `.env` — see the [Security Guide](../reference/SECURITY_GUIDE.md).
 
 ## Common Configuration Tasks
 
 ### Change Image Aspect Ratio
 
 ```python
-# In config.py
+# In config.py (or .env)
 IMAGE_ASPECT_RATIO = "9:16"  # Portrait for TikTok/Reels
-IMAGE_RESOLUTION = "720"     # Height for portrait
+IMAGE_RESOLUTION = "1280"    # Height for portrait → 720x1280
 ```
 
 ### Increase Video Length
@@ -393,8 +391,10 @@ Then modify as needed.
 
 ## See Also
 
+- [LLM Providers](../guides/LLM_PROVIDERS.md)
 - [Camera LoRA Guide](../guides/CAMERA_LORA_GUIDE.md)
 - [Workflow Guide](../guides/WORKFLOW_GUIDE.md)
+- [ComfyUI Image Guide](../guides/COMFYUI_IMAGE_GUIDE.md)
 - [Quick Start](QUICK_START.md)
 
 ---

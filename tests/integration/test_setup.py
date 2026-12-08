@@ -136,25 +136,6 @@ def test_workflow_file():
         print("  Make sure to place your Wan 2.2 workflow JSON here.")
         return False
 
-def test_input_file():
-    """Test that input directory and idea file exist"""
-    print("\nTesting input file...")
-    idea_path = "input/video_idea.txt"
-
-    if os.path.exists(idea_path):
-        with open(idea_path, 'r', encoding='utf-8') as f:
-            content = f.read().strip()
-            if content:
-                print(f"[PASS] Video idea file found with content")
-                return True
-            else:
-                print(f"[WARN] Video idea file is empty: {idea_path}")
-                return False
-    else:
-        print(f"[WARN] Video idea file not found: {idea_path}")
-        print("  Create this file and add your video idea.")
-        return False
-
 def main():
     print("="*60)
     print("AI Film Studio - Gemini Integration Test")
@@ -164,7 +145,6 @@ def main():
         ("Imports", test_imports),
         ("Configuration", test_config),
         ("Workflow File", test_workflow_file),
-        ("Input File", test_input_file),
         ("Gemini Text", test_gemini_text),
         ("Gemini JSON", test_gemini_json),
         ("Gemini Image", test_gemini_image),
@@ -195,10 +175,10 @@ def main():
         print("\n[SUCCESS] All tests passed! System is ready.")
         print("\nNext steps:")
         print("1. Ensure ComfyUI is running at", os.getenv("COMFY_URL", "http://127.0.0.1:8188"))
-        print("2. Run: python core/main.py")
+        print("2. Run: python web_ui/start.py")
     else:
         print("\n[WARNING] Some tests failed. Please fix the issues above.")
-        print("See README_GEMINI_SETUP.md for setup instructions.")
+        print("See docs/getting-started/CONFIGURATION.md for setup instructions.")
 
     return passed == total
 

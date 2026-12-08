@@ -22,8 +22,8 @@ DEFAULT_SHOT_LENGTH = 5         # Each shot is 5 seconds
 
 ### Priority Chain (Highest to Lowest):
 
-1. **CLI `--total-length N`** → Calculates shots: `N ÷ shot_length`
-2. **CLI `--max-shots N`** → Exact shot count (or 0 for no limit)
+1. **Project settings — target length** → Calculates shots: `N ÷ shot_length`
+2. **Project settings — max shots** → Exact shot count (or 0 for no limit)
 3. **Config `DEFAULT_MAX_SHOTS > 0`** → Manual override
 4. **Config `TARGET_VIDEO_LENGTH > 0`** → Automatic calculation
 5. **None** → Story-driven (no limit)
@@ -31,39 +31,34 @@ DEFAULT_SHOT_LENGTH = 5         # Each shot is 5 seconds
 ### Examples:
 
 #### 1. Default Automatic (10-minute video)
-```bash
-# config.py: TARGET_VIDEO_LENGTH = 600, DEFAULT_MAX_SHOTS = 0
-python core/main.py --idea "My documentary"
+With `config.py`: `TARGET_VIDEO_LENGTH = 600`, `DEFAULT_MAX_SHOTS = 0`, create a project in the web UI:
 
-# Output:
-# [INFO] Target video length: 600s (from config)
-# [INFO] Automatic calculation: 600s ÷ 5s/shot = 120 shots
-# [INFO] Shot distribution: 120 shots across 10 scenes (~12 shots/scene)
+```
+Target video length: 600s (from config)
+Automatic calculation: 600s ÷ 5s/shot = 120 shots
+Shot distribution: 120 shots across 10 scenes (~12 shots/scene)
 ```
 
-#### 2. CLI Override (Custom Length)
-```bash
-python core/main.py --idea "My video" --total-length 120
+#### 2. Custom Length (from the project dialog)
+Enter a target length of 120 seconds in the new-project dialog:
 
-# Output:
-# [INFO] Target video length: 120s (from --total-length)
-# [INFO] Automatic calculation: 120s ÷ 5s/shot = 24 shots
+```
+Target video length: 120s (from project settings)
+Automatic calculation: 120s ÷ 5s/shot = 24 shots
 ```
 
 #### 3. Exact Shot Count
-```bash
-python core/main.py --idea "My video" --max-shots 50
+Set max shots to 50 in the new-project dialog:
 
-# Output:
-# [INFO] Maximum shots: 50 (from --max-shots CLI override)
+```
+Maximum shots: 50 (from project settings)
 ```
 
 #### 4. No Limit (Story-Driven)
-```bash
-python core/main.py --idea "My video" --max-shots 0
+Set max shots to 0:
 
-# Output:
-# [INFO] No shot limit (--max-shots 0)
+```
+No shot limit - all story scenes will be generated
 ```
 
 ## Configuration Scenarios
@@ -125,17 +120,17 @@ TARGET_VIDEO_LENGTH = 0  # Set to 0 for no limit
 **Q: What if LLM generates more scenes?**
 A: Shots are distributed evenly across all scenes. Example: 120 shots ÷ 10 scenes = 12 shots/scene
 
-**Q: Can I still use --max-shots for exact control?**
-A: Yes! CLI arguments always take priority over config
+**Q: Can I still set an exact shot count per project?**
+A: Yes! Set max shots in the new-project dialog — project settings take priority over config
 
 **Q: What happens if I set both DEFAULT_MAX_SHOTS and TARGET_VIDEO_LENGTH?**
 A: DEFAULT_MAX_SHOTS takes priority (manual override)
 
 **Q: How do I test with just a few shots?**
-A: Use `--max-shots 3` or set `DEFAULT_MAX_SHOTS = 3`
+A: Set max shots to 3 in the new-project dialog or `DEFAULT_MAX_SHOTS = 3` in config
 
 **Q: Can I change shot length?**
-A: Yes! Use `--shot-length 3` or change `DEFAULT_SHOT_LENGTH` in config
+A: Yes! Set shot length in the new-project dialog or change `DEFAULT_SHOT_LENGTH` in config
 
 ## Logging Examples
 
@@ -148,10 +143,10 @@ A: Yes! Use `--shot-length 3` or change `DEFAULT_SHOT_LENGTH` in config
 [INFO] Target achieved: 120 shots = ~600s video
 ```
 
-### CLI Override:
+### Custom Length (from project settings):
 ```
 [INFO] Shot length: 5s (from config)
-[INFO] Target video length: 120s (from --total-length)
+[INFO] Target video length: 120s (from project settings)
 [INFO] Automatic calculation: 120s ÷ 5s/shot = 24 shots
 [INFO] Target achieved: 24 shots = ~120s video
 ```
@@ -166,9 +161,9 @@ A: Yes! Use `--shot-length 3` or change `DEFAULT_SHOT_LENGTH` in config
 ## Tips
 
 - **For consistent video lengths**: Use `TARGET_VIDEO_LENGTH` in config
-- **For one-off custom lengths**: Use `--total-length N` CLI flag
-- **For testing**: Use `--max-shots N` for exact control
-- **For creative freedom**: Use `--max-shots 0` for story-driven
+- **For one-off custom lengths**: Set the target length in the new-project dialog
+- **For testing**: Set max shots in the new-project dialog for exact control
+- **For creative freedom**: Set max shots to 0 for story-driven
 - **To speed up generation**: Reduce `DEFAULT_SHOT_LENGTH` (more shots = longer videos)
 
 ## Formula

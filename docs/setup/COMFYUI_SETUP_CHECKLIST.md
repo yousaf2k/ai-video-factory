@@ -37,36 +37,32 @@ CheckpointLoader → CLIP Text Encode (positive) ─┐
 ### Step 3: Save the Workflow
 
 - [ ] Click "Save" in ComfyUI
-- [ ] Name it `image_generation_workflow.json`
-- [ ] Save to `workflow/` folder
+- [ ] Export in **API format** (node IDs as keys)
+- [ ] Save to the `workflow/image/` folder — it is auto-discovered on startup
 
-### Step 4: Find Node IDs
+### Step 4: Tag the Nodes (recommended)
 
-For each node, right-click → "Node ID for Save":
+Node IDs are auto-detected from title tags, falling back to class-type
+heuristics. For exact detection, title-tag each key node:
 
-- [ ] **IMAGE_TEXT_NODE_ID** - Get ID from CLIP Text Encode (positive)
-- [ ] **IMAGE_NEG_TEXT_NODE_ID** - Get ID from CLIP Text Encode (negative)
-- [ ] **IMAGE_KSAMPLER_NODE_ID** - Get ID from KSampler
-- [ ] **IMAGE_VAE_NODE_ID** - Get ID from VAEDecode
-- [ ] **IMAGE_SAVE_NODE_ID** - Get ID from SaveImage
+- [ ] `[positive]` - positive prompt (CLIP Text Encode)
+- [ ] `[negative]` - negative prompt (CLIP Text Encode, if used)
+- [ ] `[ksampler]` - sampler
+- [ ] `[vae]` - VAEDecode
+- [ ] `[save]` - SaveImage
 
-### Step 5: Configure in config.py
+### Step 5: Select the Workflow
 
-Edit `config.py`:
+```bash
+# .env — set the default image workflow
+IMAGE_WORKFLOW=your_workflow_name
+```
 
-```python
-# Image generation mode
-IMAGE_GENERATION_MODE = "comfyui"  # Change to "comfyui"
+Or pick it per project in the web UI's new-project dialog. Setting the image
+mode to ComfyUI defaults new projects to ComfyUI generation:
 
-# ComfyUI workflow path
-IMAGE_WORKFLOW_PATH = "workflow/image_generation_workflow.json"
-
-# Node IDs - update these with YOUR node IDs!
-IMAGE_TEXT_NODE_ID = "6"        # CLIP Text Encode (positive)
-IMAGE_NEG_TEXT_NODE_ID = "7"    # CLIP Text Encode (negative)
-IMAGE_KSAMPLER_NODE_ID = "3"    # KSampler
-IMAGE_VAE_NODE_ID = "10"        # VAEDecode
-IMAGE_SAVE_NODE_ID = "11"       # SaveImage
+```bash
+IMAGE_GENERATION_MODE=comfyui
 ```
 
 ### Step 6: Verify ComfyUI Connection
@@ -80,13 +76,9 @@ curl http://127.0.0.1:8188/system_stats
 
 ### Step 7: Test Image Generation
 
-```bash
-python core/main.py
-
-# Select mode: 2 (ComfyUI)
-# Enter negative prompt if desired
-# Generate 1 shot to test
-```
+1. Set `IMAGE_GENERATION_MODE = "comfyui"` in `config.py` (or pick ComfyUI in the web UI settings)
+2. Start the web UI (`python web_ui/start.py`)
+3. Create a small test project (1-2 shots) and generate its images
 
 ---
 
@@ -107,14 +99,14 @@ ls core/comfyui_image_generator.py
 
 ### "Workflow not found"
 
-- [ ] File exists: `workflow/image_generation_workflow.json`
-- [ ] Path in config.py is correct
+- [ ] File exists in `workflow/image/`
+- [ ] Restart the web UI so it is re-discovered
 
-### "Node ID error"
+### "Node detection error"
 
 - [ ] Open workflow in ComfyUI
-- [ ] Right-click each node → "Node ID for Save"
-- [ ] Update config.py with correct IDs
+- [ ] Title-tag the key nodes (`[positive]`, `[negative]`, `[ksampler]`, `[vae]`, `[save]`)
+- [ ] Save in API format and restart the web UI
 
 ### "Images not generating"
 
@@ -165,17 +157,13 @@ Scheduler: normal
 
 ### Enable ComfyUI Mode
 
-**Option 1: Interactive**
-```bash
-python core/main.py
-# Choose: 2 (ComfyUI)
-```
+Set the default in `config.py`:
 
-**Option 2: Set Default**
 ```python
-# In config.py
 IMAGE_GENERATION_MODE = "comfyui"
 ```
+
+Or choose the image engine per project from the web UI's new-project dialog.
 
 ### Good Negative Prompts
 

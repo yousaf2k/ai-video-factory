@@ -11,12 +11,12 @@ Welcome to the AI Video Factory documentation. Start with the entry point for yo
 ```
 docs/
 ├── getting-started/    # New here? Quick start, setup checklist, configuration reference
-├── setup/              # Backend & provider installation (ComfyUI, Gemini, TTS, local LLMs)
-├── guides/             # How-to guides: pipeline, camera LoRA, video length, regeneration…
-├── features/           # Feature documentation: Asset Library, Then Vs Now, ASMR Glass Cutting
-├── directors/             # Guides for the built-in LLM story/shots directors
+├── setup/              # Backend & provider installation (ComfyUI, TTS, local LLMs)
+├── guides/             # How-to guides: pipeline, camera LoRA, video length, MiniMax H3 prompts…
+├── features/           # Feature documentation: Asset Library, Ref2Video, Then Vs Now, ASMR Glass Cutting
+├── directors/          # Guides for the built-in story/shots directors
 ├── reference/          # API reference & security guide
-└── development/        # Historical: plans, fixes, testing notes, walkthroughs, archive
+└── development/        # Design & implementation plans for in-progress work
 ```
 
 ---
@@ -40,7 +40,7 @@ docs/
 | [Quick Start](getting-started/QUICK_START.md) | Fastest path to your first video |
 | [Netflix Quick Start](getting-started/QUICK_START_NETFLIX.md) | Netflix-style documentary walkthrough |
 | [Setup Checklist](getting-started/SETUP_CHECKLIST.md) | Complete setup guide with checkboxes |
-| [Configuration Guide](getting-started/CONFIGURATION.md) ⭐ | Complete `config.py` reference |
+| [Configuration Guide](getting-started/CONFIGURATION.md) ⭐ | Complete `config.py` reference + multiple ComfyUI servers |
 | [Example Ideas](getting-started/example_ideas.md) | Sample ideas for your first runs |
 
 ### Setup (`setup/`)
@@ -48,29 +48,24 @@ docs/
 | Document | Description |
 |----------|-------------|
 | [ComfyUI Setup](setup/COMFYUI_SETUP_CHECKLIST.md) | ComfyUI installation and configuration |
-| [Gemini Setup](setup/README_GEMINI_SETUP.md) | Gemini API configuration |
 | [ElevenLabs Setup](setup/ELEVENLABS_SETUP.md) | ElevenLabs TTS configuration |
 | [Ollama Setup](setup/OLLAMA_SETUP.md) | Local LLM via Ollama |
-| [LM Studio Setup](setup/LMSTUDIO_SETUP.md) / [Guide](setup/LMSTUDIO_SETUP_GUIDE.md) | Local LLM via LM Studio |
+| [LM Studio Setup](setup/LMSTUDIO_SETUP.md) | Local LLM via LM Studio |
 
 ### How-To Guides (`guides/`)
 
 | Document | Description |
 |----------|-------------|
 | [Workflow Guide](guides/WORKFLOW_GUIDE.md) ⭐ | Complete 7-step pipeline overview |
-| [Workflow Diagram](guides/WORKFLOW_DIAGRAM.md) | Visual system architecture |
+| [LLM Providers](guides/LLM_PROVIDERS.md) ⭐ | Supported providers, `models.json` catalog, thinking control, streaming & raw logging |
 | [Story & Scene Pipeline Diagrams](guides/STORY_SCENE_PIPELINE_DIAGRAMS.md) | Flow + sequence diagrams of story → scene graph → shot planning, with every LLM call marked |
 | [Camera LoRA Guide](guides/CAMERA_LORA_GUIDE.md) ⭐ | Multi-camera LoRA system |
 | [ComfyUI Image Guide](guides/COMFYUI_IMAGE_GUIDE.md) / [QuickRef](guides/COMFYUI_IMAGE_QUICKREF.md) | Image generation setup |
 | [Video Length Guide](guides/VIDEO_LENGTH_GUIDE.md) / [QuickRef](guides/VIDEO_LENGTH_QUICKREF.md) / [Diagram](guides/VIDEO_LENGTH_DIAGRAM.md) | Video length configuration |
 | [Auto Video Length](guides/AUTO_VIDEO_LENGTH_QUICK_GUIDE.md) | Automatic total-length targeting |
-| [Video Regeneration Guide](guides/VIDEO_REGENERATION_GUIDE.md) / [QuickRef](guides/VIDEO_REGEN_QUICKREF.md) | Regenerate failed shots |
 | [Project Guide](guides/SESSION_GUIDE.md) / [Visual Guide](guides/SESSION_VISUAL_GUIDE.md) | Project management |
-| [Project Overview](guides/PROJECT_OVERVIEW.md) | Project structure and implementation |
-| [Batch Videos](guides/BATCH_VIDEOS_README.md) / [Idea Files](guides/IDEA_FILE_README.md) | Batch processing |
-| [Multi-LLM Summary](guides/MULTI_LLM_SUMMARY.md) | Supported LLM providers |
-| [Gemini API](guides/GEMINI_API_SUMMARY.md) / [Gemini Web](guides/GEMINI_WEB_SUMMARY.md) | Generation backends |
-| [Logging](guides/LOGGING_README.md) / [Usage](guides/LOGGING_USAGE_SUMMARY.md) | Logging system |
+| [GeminiWeb Image Generation](guides/GEMINI_WEB_SUMMARY.md) | Browser-automated image mode (`geminiweb`) |
+| [Logging](guides/LOGGING_README.md) | Logging system — see also the [Logs Page](features/LOGS_PAGE.md) |
 | **MiniMax H3 Prompt Guides** ([base](guides/Minimax_H3_VIDEO_PROMPT_WRITING_GUIDE_base_en.md), [ref](guides/Minimax_H3_VIDEO_PROMPT_WRITING_GUIDE_ref_en.md), [Singularity](guides/MiniMax_H3_Singularity_Prompt_Writing_Specification_Enhanced_EN.md)) | Prompt-writing rules for MiniMax H3 video |
 
 ### Features (`features/`)
@@ -83,10 +78,10 @@ docs/
 | [Google Flow Image Generation](features/FLOW_IMAGE.md) 🆕 | `flow` image mode — browser automation of flow.google.com (projects, settings, Nano Banana models) |
 | [Logs Page](features/LOGS_PAGE.md) 🆕 | Structured log viewer at `/log` — phase 1: LLM call inputs/outputs with resizable split view |
 | [AI Agent Assistant](features/AGENT_ASSISTANT.md) 🆕 | In-app agent (left dock + `/agent`): 56 pipeline tools, skills, MCP support + the project's own MCP server |
-| **Then Vs Now** ([Quick Start](features/ThenVsNow/THEN_VS_NOW_QUICKSTART.md)) | FLFI2V reunion videos — scene requirements, departure videos, motion prompts, thumbnails, implementation |
-| **ASMR Glass Cutting** ([User Guide](features/asmr_glass_cutting/ASMR%20Glass%20Cutting%20-%20User%20Guide.md)) | ASMR project type — usage and implementation |
+| **Then Vs Now** ([Quick Start](features/ThenVsNow/THEN_VS_NOW_QUICKSTART.md)) | FLFI2V reunion videos — scene requirements, departure videos, motion prompts, thumbnails |
+| **ASMR Glass Cutting** ([User Guide](features/asmr_glass_cutting/ASMR%20Glass%20Cutting%20-%20User%20Guide.md)) | ASMR project type — usage, prompts, troubleshooting |
 
-Key Then Vs Now docs: [Scene Requirements](features/ThenVsNow/THEN_VS_NOW_SCENE_REQUIREMENTS.md) · [How to Make Departure Videos](features/ThenVsNow/HOW_TO_MAKE_DEPARTURE_VIDEOS.md) · [FLFI2V Video Generation Logic](features/ThenVsNow/FLFI2V_VIDEO_GENERATION_LOGIC.md) · [Motion Prompt Guide](features/ThenVsNow/THEN_VS_NOW_MOTION_PROMPT_GUIDE.md) · [Thumbnail Guide](features/ThenVsNow/THEN_VS_NOW_THUMBNAIL_GUIDE.md) · [FLFI2V Implementation](features/ThenVsNow/THEN_VS_NOW_FLFI2V_IMPLEMENTATION.md)
+Key Then Vs Now docs: [Scene Requirements](features/ThenVsNow/THEN_VS_NOW_SCENE_REQUIREMENTS.md) · [How to Make Departure Videos](features/ThenVsNow/HOW_TO_MAKE_DEPARTURE_VIDEOS.md) · [FLFI2V Video Generation Logic](features/ThenVsNow/FLFI2V_VIDEO_GENERATION_LOGIC.md) · [Motion Prompt Guide](features/ThenVsNow/THEN_VS_NOW_MOTION_PROMPT_GUIDE.md) · [Thumbnail Guide](features/ThenVsNow/THEN_VS_NOW_THUMBNAIL_GUIDE.md) · [Viewing THEN/NOW Prompts](features/ThenVsNow/VIEWING_FLFI2V_PROMPTS.md) · [ComfyUI Workflow Setup](features/ThenVsNow/COMFYUI_WORKFLOW_SETUP.md) (IP-Adapter reference-image workflows) · [Reference Images Flow Diagram](features/ThenVsNow/VISUAL_FLOW_DIAGRAM.md) · [Why Then Vs Now Has No Shots Director](features/ThenVsNow/WHY_NO_SHOTS_DIRECTOR_THEN_VSNOW.md)
 
 ### Director Guides (`directors/`)
 
@@ -94,56 +89,33 @@ The prompt templates themselves live in the [`directors/`](../directors/) direct
 
 | Document | Description |
 |----------|-------------|
-| [Netflix Documentary Director](directors/NETFLIX_DOCUMENTARY_DIRECTOR.md) / [Summary](directors/NETFLIX_DIRECTOR_SUMMARY.md) | Netflix-style documentary director |
-| [YouTube Director Quick Start](directors/YOUTUBE_DIRECTOR_QUICK_START.md) / [Checklist](directors/YOUTUBE_DIRECTOR_CHECKLIST.md) | YouTube documentary director |
-| [Prehistoric POV Quick Start](directors/PREHISTORIC_POV_QUICKSTART.md) / [Guide](directors/PREHISTORIC_POV_GUIDE.md) | Prehistoric POV directors |
+| [Netflix Documentary Director](directors/NETFLIX_DOCUMENTARY_DIRECTOR.md) | Netflix-style documentary director |
+| [YouTube Director Quick Start](directors/YOUTUBE_DIRECTOR_QUICK_START.md) | YouTube documentary director |
+| [Prehistoric Dinosaur Guide](directors/PREHISTORIC_DINOSAUR_GUIDE.md) | IMAX-scale prehistoric documentary directors |
+| [Prehistoric POV Quick Start](directors/PREHISTORIC_POV_QUICKSTART.md) / [Guide](directors/PREHISTORIC_POV_GUIDE.md) | First-person prehistoric POV directors |
 | [Selfie Vlogger Guide](directors/SELFIE_VLOGGER_GUIDE.md) | Selfie vlog director |
 
 ### Reference (`reference/`)
 
 | Document | Description |
 |----------|-------------|
-| [API Reference](reference/API_REFERENCE.md) ⭐ | Core module API documentation |
+| [API Reference](reference/API_REFERENCE.md) ⭐ | Core module API documentation + ComfyUI server pool REST endpoints |
 | [Security Guide](reference/SECURITY_GUIDE.md) | API key encryption and secrets management |
 
-### Development & History (`development/`)
+### Development (`development/`)
 
-Historical records — implementation plans, bug-fix notes, and test reports. Useful for archaeology, not required reading.
+Design and implementation notes for work that is still in progress. Completed plans, fix logs and test reports are kept in git history, not in the docs folder.
 
-| Folder | Contents |
-|--------|----------|
-| [plans/](development/plans/) | Feature implementation plans and summaries |
-| [fixes/](development/fixes/) | Bug fix summaries (scene graph, shot planner, socket exhaustion, …) |
-| [testing/](development/testing/) | Test results and LLM provider verification ([Test Results](development/testing/TEST_RESULTS.md), [Provider Status](development/testing/LLM_PROVIDER_STATUS.md)) |
-| [walkthroughs/](development/walkthroughs/) | Local LLM providers, scene grouping, Gemini Flow walkthroughs |
-| [code_reviews/](development/code_reviews/) | Code review reports |
-| [archive/](development/archive/) | Superseded feature summaries and design docs |
+| Document | Description |
+|----------|-------------|
+| [Ref2Video Mode Plan](development/plans/REF2VIDEO_MODE_PLAN.md) | Design decisions and verified MiniMax H3 reference limits behind [Ref2Video](features/REF2VIDEO.md); Phase 5 (audio/video reference attachment) is still pending |
 
 ---
 
 ## 🚀 Quick Commands
 
 ```bash
-# Generate a video
-python core/main.py --idea "Your video idea"
-
-# With custom settings
-python core/main.py --idea "Your idea" --max-shots 5 --shot-length 8
-
-# Override workflows for a run
-python core/main.py --idea "Your idea" --video-workflow minimax_h3_i2v_8s --image-workflow krea2_reference
-
-# List directors / projects
-python core/main.py --list-directors
-python core/main.py --list-projects
-
-# Enable narration
-python core/main.py --idea "Your idea" --tts-voice en-US-AriaNeural
-
-# Regenerate specific shots
-python regenerate.py --project project_XXXXXXXX --shots 1,3,5
-
-# Start the Web UI
+# Start the Web UI (backend :8000 + frontend :3000)
 python web_ui/start.py
 
 # Run tests
@@ -166,12 +138,16 @@ Combine multiple camera movements in a single shot:
 **See:** [Camera LoRA Guide](guides/CAMERA_LORA_GUIDE.md)
 
 ### Multiple Video Models
-Wan 2.2 (t2v / i2v / FLFI2V, VFI + super-resolution), MiniMax H3, and LTX-2 workflows in `workflow/video/`; select per run with `--video-workflow`.
+Wan 2.2 (t2v / i2v / FLFI2V, VFI + super-resolution), MiniMax H3, and LTX-2 workflows in `workflow/video/`; select per project in the new-project dialog.
 **See:** [MiniMax H3 Prompt Guides](guides/Minimax_H3_VIDEO_PROMPT_WRITING_GUIDE_base_en.md), [Then Vs Now Quick Start](features/ThenVsNow/THEN_VS_NOW_QUICKSTART.md)
 
 ### Dual Image Generation
 Gemini API, ComfyUI (Flux 2, Krea 2 reference, HiDream, Z-Image Turbo), GeminiWeb browser automation, or Google Flow (`flow.google.com`) browser automation.
 **See:** [Configuration Guide](getting-started/CONFIGURATION.md), [ComfyUI Image Guide](guides/COMFYUI_IMAGE_GUIDE.md), [Google Flow Image Generation](features/FLOW_IMAGE.md)
+
+### Multiple ComfyUI Servers
+Render on several ComfyUI machines at once: each server has its own concurrent-request limit and the asset types it generates (images, video, audio, backgrounds, music), and the queue routes every item to an idle, online server allowed for it. Managed on the Configuration page.
+**See:** [Configuration Guide](getting-started/CONFIGURATION.md#multiple-comfyui-servers), [API Reference](reference/API_REFERENCE.md#comfyui_serverspy)
 
 ---
 
@@ -185,8 +161,8 @@ Gemini API, ComfyUI (Flux 2, Krea 2 reference, HiDream, Z-Image Turbo), GeminiWe
 
 ## 🔄 Documentation Updates
 
-**Last Updated:** October 4, 2026
-**Version:** 5.1 (documentation reorganization: getting-started / setup / guides / features / directors / reference / development)
+**Last Updated:** December 6, 2026
+**Version:** 5.3 (historical plans, fix logs, test reports, implementation summaries and duplicate guides removed; 5.2: web-UI-only — CLI removed, docs reorganized into getting-started / setup / guides / features / directors / reference / development)
 
 ---
 **Happy Video Creating! 🎬**
