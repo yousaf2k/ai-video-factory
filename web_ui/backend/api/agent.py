@@ -33,7 +33,7 @@ from web_ui.backend.services.agent.skills import get_skill_store
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/agent", tags=["agent"])
 
-_LLM_PROVIDERS = ["gemini", "openai", "zhipu", "deepseek", "qwen", "kimi", "ollama", "lmstudio", "strata", "chatjimmy"]
+_LLM_PROVIDERS = ["gemini", "openai", "anthropic", "zhipu", "deepseek", "qwen", "kimi", "ollama", "lmstudio", "strata", "chatjimmy"]
 
 # Model suggestions per provider for the settings dropdown (plus "Custom…").
 # Mirrors the Configuration page's model dropdowns/placeholders
@@ -43,6 +43,7 @@ _PROVIDER_MODELS = {
     "gemini": ["gemini-3.5-flash-lite", "gemini-3-pro-preview"],
     "zhipu": ["glm-5.3", "glm-5.3-flash"],
     "openai": ["gpt-4o"],
+    "anthropic": ["claude-sonnet-5-5"],
     "deepseek": ["deepseek-chat", "deepseek-reasoner"],
     "qwen": ["qwen-max"],
     "kimi": ["kimi-labs"],
@@ -54,7 +55,8 @@ _PROVIDER_MODELS = {
 
 # provider -> (config model attr) used to merge the configured default in
 _PROVIDER_MODEL_ATTR = {
-    "gemini": "GEMINI_TEXT_MODEL", "openai": "OPENAI_MODEL", "zhipu": "ZHIPU_MODEL",
+    "gemini": "GEMINI_TEXT_MODEL", "openai": "OPENAI_MODEL", "anthropic": "ANTHROPIC_MODEL",
+    "zhipu": "ZHIPU_MODEL",
     "deepseek": "DEEPSEEK_MODEL", "qwen": "QWEN_MODEL", "kimi": "KIMI_MODEL",
     "ollama": "OLLAMA_MODEL", "lmstudio": "LMSTUDIO_MODEL", "strata": "STRATA_MODEL",
     "chatjimmy": "CHATJIMMY_MODEL",

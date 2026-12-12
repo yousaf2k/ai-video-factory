@@ -33,6 +33,7 @@ logger = logging.getLogger(__name__)
 _PROVIDER_ATTRS = {
     "gemini": ("GEMINI_TEXT_MODEL", "GEMINI_API_KEY", "GEMINI_BASE_URL"),
     "openai": ("OPENAI_MODEL", "OPENAI_API_KEY", "OPENAI_BASE_URL"),
+    "anthropic": ("ANTHROPIC_MODEL", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"),
     "zhipu": ("ZHIPU_MODEL", "ZHIPU_API_KEY", "ZHIPU_BASE_URL"),
     "deepseek": ("DEEPSEEK_MODEL", "DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL"),
     "qwen": ("QWEN_MODEL", "QWEN_API_KEY", "QWEN_BASE_URL"),
@@ -48,6 +49,7 @@ _PROVIDER_ATTRS = {
 _PROVIDER_CONTEXT_LIMITS = {
     "gemini": 1_000_000,
     "openai": 128_000,
+    "anthropic": 200_000,
     "zhipu": 128_000,
     "deepseek": 128_000,
     "qwen": 128_000,

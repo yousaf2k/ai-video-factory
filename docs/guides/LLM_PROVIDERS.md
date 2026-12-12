@@ -23,12 +23,18 @@ configured provider. Image and video generation are separate settings (see the
 | `ollama` | openai-completions | `http://localhost:11434` | — none needed |
 | `lmstudio` | openai-completions | `http://localhost:1234` | — none needed |
 | `strata` | openai-completions | `http://127.0.0.1:8080` | — none needed |
+| `chatjimmy` | chatjimmy (custom) | `https://chatjimmy.ai/api/chat` | — none needed |
 
 The three local entries (`ollama`, `lmstudio`, `strata`) work with any
 OpenAI-compatible local server — no API key, fully offline. Setup guides:
 [Ollama](../setup/OLLAMA_SETUP.md) · [LM Studio](../setup/LMSTUDIO_SETUP.md). For
 Strata, point `STRATA_BASE_URL` at your server and set `STRATA_MODEL` to a model name
 it exposes.
+
+`chatjimmy` is a free community chat endpoint (fast Llama inference, no API
+key, not OpenAI-compatible) — handy for testing the pipeline without keys.
+`CHATJIMMY_BASE_URL` is the full endpoint URL; `CHATJIMMY_MODEL` maps to the
+site's `chatOptions.selectedModel` (e.g. `llama3.1-8B`).
 
 ## Selecting a provider
 
