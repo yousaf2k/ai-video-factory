@@ -308,6 +308,10 @@ export interface GlobalConfig {
   lmstudio_model?: string;
   strata_base_url?: string;
   strata_model?: string;
+  chatjimmy_base_url?: string;
+  chatjimmy_model?: string;
+  chatjimmy_system_prompt?: string;
+  chatjimmy_top_k?: number;
   llm_max_tokens?: number;
   shot_generation_batch_size?: number;
   max_parallel_batch_threads?: number;
@@ -339,6 +343,9 @@ export interface GlobalConfig {
   strata_max_tokens?: string;
   strata_shot_batch_size?: string;
   strata_parallel_batch_threads?: string;
+  chatjimmy_max_tokens?: string;
+  chatjimmy_shot_batch_size?: string;
+  chatjimmy_parallel_batch_threads?: string;
   // Thinking / reasoning effort per provider (custom values pass through)
   zhipu_reasoning_effort?: string;
   openai_reasoning_effort?: string;
@@ -349,6 +356,7 @@ export interface GlobalConfig {
   ollama_thinking_level?: string;
   lmstudio_thinking_level?: string;
   strata_thinking_level?: string;
+  chatjimmy_thinking_level?: string;
   thinking_options?: Record<string, string[]>;
   thinking_config_fields?: Record<string, string>;
   thinking_level_maps?: Record<string, Record<string, Record<string, string | null>>>;
@@ -447,6 +455,10 @@ export interface UpdateGlobalConfigRequest {
   lmstudio_model?: string;
   strata_base_url?: string;
   strata_model?: string;
+  chatjimmy_base_url?: string;
+  chatjimmy_model?: string;
+  chatjimmy_system_prompt?: string;
+  chatjimmy_top_k?: number;
   llm_max_tokens?: number;
   shot_generation_batch_size?: number;
   max_parallel_batch_threads?: number;
@@ -478,6 +490,9 @@ export interface UpdateGlobalConfigRequest {
   strata_max_tokens?: string;
   strata_shot_batch_size?: string;
   strata_parallel_batch_threads?: string;
+  chatjimmy_max_tokens?: string;
+  chatjimmy_shot_batch_size?: string;
+  chatjimmy_parallel_batch_threads?: string;
   // Thinking / reasoning effort per provider (custom values pass through)
   zhipu_reasoning_effort?: string;
   openai_reasoning_effort?: string;
@@ -488,6 +503,7 @@ export interface UpdateGlobalConfigRequest {
   ollama_thinking_level?: string;
   lmstudio_thinking_level?: string;
   strata_thinking_level?: string;
+  chatjimmy_thinking_level?: string;
   thinking_options?: Record<string, string[]>;
   thinking_config_fields?: Record<string, string>;
   thinking_level_maps?: Record<string, Record<string, Record<string, string | null>>>;

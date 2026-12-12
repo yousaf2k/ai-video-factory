@@ -39,7 +39,7 @@ def _env_float(name, default):
 # ==========================================
 # LLM PROVIDER CONFIGURATION
 # ==========================================
-# Primary LLM provider (gemini, openai, anthropic, zhipu, deepseek, qwen, kimi, ollama, lmstudio, strata)
+# Primary LLM provider (gemini, openai, anthropic, zhipu, deepseek, qwen, kimi, ollama, lmstudio, strata, chatjimmy)
 # Provider endpoints and available models live in models.json (PI models.json
 # format); API keys stay in .env - models.json references them as ${ENV_VAR}.
 LLM_PROVIDER = os.getenv("LLM_PROVIDER", "gemini")
@@ -60,6 +60,7 @@ KIMI_TIMEOUT = int(os.getenv("KIMI_TIMEOUT", "0"))
 OLLAMA_TIMEOUT = int(os.getenv("OLLAMA_TIMEOUT", "0"))
 LMSTUDIO_TIMEOUT = int(os.getenv("LMSTUDIO_TIMEOUT", "0"))
 STRATA_TIMEOUT = int(os.getenv("STRATA_TIMEOUT", "0"))
+CHATJIMMY_TIMEOUT = int(os.getenv("CHATJIMMY_TIMEOUT", "0"))
 
 # Batch size for generating shots (process scenes in batches to avoid truncation)
 SHOT_GENERATION_BATCH_SIZE = int(os.getenv("SHOT_GENERATION_BATCH_SIZE", "1"))  # Process 1 scenes at a time to prevent LLM context errors
@@ -101,6 +102,9 @@ STRATA_PARALLEL_BATCH_THREADS = os.getenv("STRATA_PARALLEL_BATCH_THREADS", "")
 ANTHROPIC_MAX_TOKENS = os.getenv("ANTHROPIC_MAX_TOKENS", "")
 ANTHROPIC_SHOT_BATCH_SIZE = os.getenv("ANTHROPIC_SHOT_BATCH_SIZE", "")
 ANTHROPIC_PARALLEL_BATCH_THREADS = os.getenv("ANTHROPIC_PARALLEL_BATCH_THREADS", "")
+CHATJIMMY_MAX_TOKENS = os.getenv("CHATJIMMY_MAX_TOKENS", "")
+CHATJIMMY_SHOT_BATCH_SIZE = os.getenv("CHATJIMMY_SHOT_BATCH_SIZE", "")
+CHATJIMMY_PARALLEL_BATCH_THREADS = os.getenv("CHATJIMMY_PARALLEL_BATCH_THREADS", "")
 
 
 def get_llm_tuning(provider=None):
@@ -268,6 +272,23 @@ STRATA_BASE_URL = os.getenv("STRATA_BASE_URL", "")
 
 # Model to use as exposed by the Strata server
 STRATA_MODEL = os.getenv("STRATA_MODEL", "qwen3.8-flash-next")
+
+# ==========================================
+# CHATJIMMY CONFIGURATION (Free Community LLM)
+# ==========================================
+# chatjimmy.ai exposes a free, unauthenticated chat endpoint running fast
+# Llama inference (no API key). CHATJIMMY_BASE_URL is the FULL endpoint URL
+# (models.json provides the default; set to override).
+CHATJIMMY_BASE_URL = os.getenv("CHATJIMMY_BASE_URL", "")
+
+# Model id offered by the site's chatOptions.selectedModel (e.g. llama3.1-8B)
+CHATJIMMY_MODEL = os.getenv("CHATJIMMY_MODEL", "llama3.1-8B")
+
+# Optional system prompt injected via chatOptions.systemPrompt (empty = none)
+CHATJIMMY_SYSTEM_PROMPT = os.getenv("CHATJIMMY_SYSTEM_PROMPT", "")
+
+# chatOptions.topK sampling value used by the site's client
+CHATJIMMY_TOP_K = int(os.getenv("CHATJIMMY_TOP_K", "8"))
 
 # Image generation model (NanoBanana Pro)
 GEMINI_IMAGE_MODEL = "gemini-3-pro-image-preview"
@@ -1868,7 +1889,7 @@ LOG_LLM_RAW_REQUESTS = os.getenv("LOG_LLM_RAW_REQUESTS", "true").strip().lower()
 THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh"]
 THINKING_OPTIONS = {p: list(THINKING_LEVELS) for p in (
     "gemini", "openai", "anthropic", "zhipu", "deepseek", "qwen", "kimi",
-    "ollama", "lmstudio", "strata")}
+    "ollama", "lmstudio", "strata", "chatjimmy")}
 
 # Settings field that stores each provider's configured thinking level
 THINKING_CONFIG_FIELDS = {
@@ -1882,6 +1903,7 @@ THINKING_CONFIG_FIELDS = {
     "ollama": "ollama_thinking_level",
     "lmstudio": "lmstudio_thinking_level",
     "strata": "strata_thinking_level",
+    "chatjimmy": "chatjimmy_thinking_level",
 }
 
 GEMINI_THINKING_LEVEL = os.getenv("GEMINI_THINKING_LEVEL", "").strip().lower() or None
@@ -1894,6 +1916,7 @@ KIMI_THINKING_LEVEL = os.getenv("KIMI_THINKING_LEVEL", "").strip().lower() or No
 OLLAMA_THINKING_LEVEL = os.getenv("OLLAMA_THINKING_LEVEL", "").strip().lower() or None
 LMSTUDIO_THINKING_LEVEL = os.getenv("LMSTUDIO_THINKING_LEVEL", "").strip().lower() or None
 STRATA_THINKING_LEVEL = os.getenv("STRATA_THINKING_LEVEL", "").strip().lower() or None
+CHATJIMMY_THINKING_LEVEL = os.getenv("CHATJIMMY_THINKING_LEVEL", "").strip().lower() or None
 
 # ── Named generation styles (styles.json) ───────────────────────────────────
 # name/style pairs that populate the background-style dropdown in the web UI.

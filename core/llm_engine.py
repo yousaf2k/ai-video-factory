@@ -1329,6 +1329,97 @@ class StrataProvider(LMStudioProvider):
         return False  # Strata does NOT require API key!
 
 
+class ChatJimmyProvider(LLMProvider):
+    """ChatJimmy (chatjimmy.ai) free community chat endpoint.
+
+    Custom wire shape (NOT OpenAI-compatible): a single POST to the full
+    endpoint URL carrying {"messages", "chatOptions", "attachment"}; the body
+    streams the raw completion as plain text followed by a
+    <|stats|>{...}<|/stats|> telemetry block that is stripped before
+    returning. Unauthenticated — no API key. There is no API-level thinking
+    or JSON mode; JSON requests get a format nudge appended to the system
+    prompt instead.
+    """
+
+    def __init__(self, api_key: str, model: str, base_url: str = None):
+        # api_key not used by ChatJimmy, but kept for interface consistency
+        self.api_key = api_key  # Will be empty string
+        self.model = model
+        # Full endpoint URL (requests are posted here directly); models.json
+        # provides the default, CHATJIMMY_BASE_URL overrides
+        self.base_url = base_url or "https://chatjimmy.ai/api/chat"
+        self.env_key = "CHATJIMMY_API_KEY"
+        # CHATJIMMY_TIMEOUT -> LLM_TIMEOUT -> the ctor default
+        self.timeout = _resolve_timeout(config, 'CHATJIMMY')
+        self.system_prompt = str(getattr(config, 'CHATJIMMY_SYSTEM_PROMPT', '') or '')
+        try:
+            self.top_k = int(getattr(config, 'CHATJIMMY_TOP_K', 8))
+        except (TypeError, ValueError):
+            self.top_k = 8
+
+    @property
+    def name(self) -> str:
+        return "ChatJimmy"
+
+    @property
+    def requires_api_key(self) -> bool:
+        return False  # Free community endpoint, no auth
+
+    @staticmethod
+    def _strip_stats(text: str) -> str:
+        """Drop the trailing <|stats|>{...}<|/stats|> telemetry block."""
+        idx = text.find("<|stats|>")
+        if idx != -1:
+            text = text[:idx]
+        return text.rstrip()
+
+    def ask(self, prompt: str, response_format: str = None) -> str:
+        """Send prompt to ChatJimmy API"""
+        self.validate_config()
+        self.log_request(prompt, response_format)
+        self.log_request_full(prompt, response_format)
+
+        try:
+            start_time = time.time()
+
+            # Prepare request (payload shape mirrors the site's own web client)
+            url = self.base_url
+            headers = {"Content-Type": "application/json"}
+
+            system_prompt = self.system_prompt
+            if response_format == "application/json":
+                system_prompt = (system_prompt + "\n\n" if system_prompt else "") + (
+                    "Respond with valid JSON only — no markdown fences, no commentary."
+                )
+
+            data = {
+                "messages": [{"role": "user", "content": prompt}],
+                "chatOptions": {
+                    "selectedModel": self.model,
+                    "systemPrompt": system_prompt,
+                    "topK": self.top_k
+                },
+                "attachment": None
+            }
+
+            # Make request (raw wire logging via the shared helper)
+            response = self._raw_post(url, data, headers, timeout=self.timeout)
+
+            if response.status_code == 200:
+                content = self._strip_stats(response.text)
+                self.log_response(content, time.time() - start_time)
+                self.log_response_full(content, time.time() - start_time)
+                return content
+            else:
+                error_msg = f"HTTP {response.status_code}: {response.text[:500]}"
+                raise Exception(error_msg)
+
+        except Exception as e:
+            elapsed = time.time() - start_time
+            self.log_error(e, elapsed)
+            raise
+
+
 def _registry_base_url(provider_key: str) -> Optional[str]:
     """baseUrl for a provider from models.json (None when not registered)."""
     entry = model_registry.get_provider_entry(provider_key)
@@ -1373,7 +1464,7 @@ def get_provider(provider_name: Optional[str] = None, config_module=None) -> LLM
     Factory function to get LLM provider instance.
 
     Args:
-        provider_name: Name of provider (gemini, openai, anthropic, zhipu, deepseek, qwen, kimi, ollama, lmstudio, strata)
+        provider_name: Name of provider (gemini, openai, anthropic, zhipu, deepseek, qwen, kimi, ollama, lmstudio, strata, chatjimmy)
         config_module: Config module (defaults to global config)
 
     Returns:
@@ -1462,6 +1553,11 @@ def get_provider(provider_name: Optional[str] = None, config_module=None) -> LLM
             "strata", config, "STRATA_MODEL", 'qwen3.8-flash-next')
         provider = StrataProvider(api_key="", model=model, base_url=base_url)
         provider.set_thinking_level(getattr(config, 'STRATA_THINKING_LEVEL', None))
+
+    elif provider_name == "chatjimmy":
+        base_url, api_key, model = _resolve_provider_config(
+            "chatjimmy", config, "CHATJIMMY_MODEL", 'llama3.1-8B')
+        provider = ChatJimmyProvider(api_key="", model=model, base_url=base_url)
 
     else:
         raise ValueError(f"Unknown LLM provider: {provider_name}")
@@ -1560,6 +1656,17 @@ if __name__ == "__main__":
         print(f"  Base URL: {provider.base_url}")
         print(f"  Requires API key: {provider.requires_api_key}")
         print(f"  Configuration valid: OK (local server, no API key!)")
+    except Exception as e:
+        print(f"[FAIL] {provider.name} provider failed: {e}")
+
+    # Test ChatJimmy (NEW!)
+    try:
+        provider = get_provider("chatjimmy")
+        print(f"[OK] {provider.name} provider instantiated")
+        print(f"  Model: {provider.model}")
+        print(f"  Base URL: {provider.base_url}")
+        print(f"  Requires API key: {provider.requires_api_key}")
+        print(f"  Configuration valid: OK (free community endpoint, no API key!)")
     except Exception as e:
         print(f"[FAIL] {provider.name} provider failed: {e}")
 

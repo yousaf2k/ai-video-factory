@@ -56,9 +56,10 @@ const EDITABLE_KEYS = [
   "kimi_base_url", "zhipu_model", "zhipu_base_url",
   "deepseek_model", "deepseek_base_url", "ollama_base_url", "ollama_model",
   "lmstudio_base_url", "lmstudio_model", "strata_base_url", "strata_model",
+  "chatjimmy_base_url", "chatjimmy_model", "chatjimmy_system_prompt", "chatjimmy_top_k",
   "llm_max_tokens", "shot_generation_batch_size", "max_parallel_batch_threads",
   // Per-provider generation tuning overrides (blank = inherit the global value)
-  ...(["gemini", "openai", "anthropic", "zhipu", "qwen", "kimi", "deepseek", "ollama", "lmstudio", "strata"].flatMap(
+  ...(["gemini", "openai", "anthropic", "zhipu", "qwen", "kimi", "deepseek", "ollama", "lmstudio", "strata", "chatjimmy"].flatMap(
     (p) => [`${p}_max_tokens`, `${p}_shot_batch_size`, `${p}_parallel_batch_threads`]
   )),
   // Thinking / reasoning effort per provider (custom values pass through)
@@ -66,7 +67,7 @@ const EDITABLE_KEYS = [
   "anthropic_thinking_level",
   "deepseek_thinking_level", "qwen_thinking_level", "kimi_thinking_level",
   "ollama_thinking_level", "lmstudio_thinking_level",
-  "strata_thinking_level",
+  "strata_thinking_level", "chatjimmy_thinking_level",
   "gemini_api_key", "openai_api_key", "anthropic_api_key", "zhipu_api_key", "qwen_api_key",
   "kimi_api_key", "deepseek_api_key", "elevenlabs_api_key",
   "image_generation_mode", "image_workflow", "video_generation_mode",
@@ -101,6 +102,7 @@ const NUMERIC_KEYS = new Set([
   "video_render_timeout", "image_generation_max_retries",
   "image_generation_retry_delay", "geminiweb_timeout",
   "geminiweb_chat_lock_timeout", "flowweb_timeout",
+  "chatjimmy_top_k",
   "backend_port", "frontend_port",
 ]);
 
@@ -122,6 +124,9 @@ const DEFAULTS: Record<string, string | number | boolean> = {
   ollama_model: "llama2",
   lmstudio_model: "lmstudio-community/qwen2",
   strata_model: "qwen3.8-flash-next",
+  chatjimmy_model: "llama3.1-8B",
+  chatjimmy_system_prompt: "",
+  chatjimmy_top_k: 8,
   llm_max_tokens: 16384,
   shot_generation_batch_size: 1,
   max_parallel_batch_threads: 5,
@@ -633,7 +638,7 @@ export default function ConfigPage() {
   // The model selector beside the provider dropdown is provider-specific, as
   // are the API key / base URL fields below it (local providers have no key)
   const selectedProvider = String(cfg.llm_provider || "gemini");
-  const selectedProviderUsesApiKey = !["ollama", "lmstudio", "strata"].includes(selectedProvider);
+  const selectedProviderUsesApiKey = !["ollama", "lmstudio", "strata", "chatjimmy"].includes(selectedProvider);
 
   const comfyCount = comfyServers?.servers.length ?? 0;
   const comfyEnabled = comfyServers?.servers.filter((s) => s.enabled).length ?? 0;
@@ -690,6 +695,7 @@ export default function ConfigPage() {
                 { value: "ollama", label: "Ollama (Local)" },
                 { value: "lmstudio", label: "LM Studio (Local)" },
                 { value: "strata", label: "Strata (Local)" },
+                { value: "chatjimmy", label: "ChatJimmy (Free Llama)" },
               ]}
               hint="Provider used for story and shot generation."
             />
@@ -793,6 +799,16 @@ export default function ConfigPage() {
                 cfg={cfg as Record<string, unknown>}
                 config={config}
                 onChange={(v) => set("strata_model", v)}
+              />
+            )}
+            {selectedProvider === "chatjimmy" && (
+              <RegistryModelInput
+                provider="chatjimmy"
+                label="ChatJimmy Model"
+                placeholder="llama3.1-8B"
+                cfg={cfg as Record<string, unknown>}
+                config={config}
+                onChange={(v) => set("chatjimmy_model", v)}
               />
             )}
           </div>
@@ -958,6 +974,30 @@ export default function ConfigPage() {
                 onChange={(v) => set("strata_base_url", v)}
                 placeholder="http://127.0.0.1:8080"
               />
+            )}
+            {selectedProvider === "chatjimmy" && (
+              <>
+                <TextInput
+                  label="ChatJimmy Endpoint URL"
+                  value={String(cfg.chatjimmy_base_url || "")}
+                  onChange={(v) => set("chatjimmy_base_url", v)}
+                  placeholder="https://chatjimmy.ai/api/chat"
+                  hint="Full endpoint URL; free community service, no API key."
+                />
+                <TextInput
+                  label="ChatJimmy System Prompt"
+                  value={String(cfg.chatjimmy_system_prompt || "")}
+                  onChange={(v) => set("chatjimmy_system_prompt", v)}
+                  placeholder="(empty)"
+                />
+                <NumberInput
+                  label="ChatJimmy Top K"
+                  value={cfg.chatjimmy_top_k as number}
+                  onChange={(v) => set("chatjimmy_top_k", v === "" ? "" : String(v))}
+                  step={1}
+                  min={0}
+                />
+              </>
             )}
           </div>
 

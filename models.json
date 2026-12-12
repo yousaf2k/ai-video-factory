@@ -554,6 +554,29 @@
           }
         }
       ]
+    },
+    "chatjimmy": {
+      "name": "ChatJimmy (Free Llama)",
+      "baseUrl": "https://chatjimmy.ai/api/chat",
+      "api": "chatjimmy",
+      "apiKey": "none",
+      "models": [
+        {
+          "id": "llama3.1-8B",
+          "name": "Llama 3.1 8B (fast community endpoint)",
+          "reasoning": false,
+          "contextWindow": 128000,
+          "maxTokens": 8192,
+          "thinkingLevelMap": {
+            "off": null,
+            "minimal": null,
+            "low": null,
+            "medium": null,
+            "high": null,
+            "xhigh": null
+          }
+        }
+      ]
     }
   }
 }

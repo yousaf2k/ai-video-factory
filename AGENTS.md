@@ -117,7 +117,7 @@ Key environment variables (`.env` at project root):
 ```bash
 GEMINI_API_KEY="..."               # Primary LLM key
 OPENAI_API_KEY="..."               # Optional
-LLM_PROVIDER="gemini"              # gemini, openai, zhipu, deepseek, qwen, kimi, ollama, lmstudio, strata
+LLM_PROVIDER="gemini"              # gemini, openai, zhipu, deepseek, qwen, kimi, ollama, lmstudio, strata, chatjimmy
 IMAGE_GENERATION_MODE="comfyui"    # comfyui, gemini, geminiweb, flow
 VIDEO_GENERATION_MODE="comfyui"    # comfyui, geminiweb
 COMFY_URL="http://127.0.0.1:8188"   # Default ComfyUI server — more servers on the Configuration page

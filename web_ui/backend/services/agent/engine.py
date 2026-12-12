@@ -33,6 +33,7 @@ logger = logging.getLogger(__name__)
 _PROVIDER_ATTRS = {
     "gemini": ("GEMINI_TEXT_MODEL", "GEMINI_API_KEY", "GEMINI_BASE_URL"),
     "openai": ("OPENAI_MODEL", "OPENAI_API_KEY", "OPENAI_BASE_URL"),
+    "anthropic": ("ANTHROPIC_MODEL", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"),
     "zhipu": ("ZHIPU_MODEL", "ZHIPU_API_KEY", "ZHIPU_BASE_URL"),
     "deepseek": ("DEEPSEEK_MODEL", "DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL"),
     "qwen": ("QWEN_MODEL", "QWEN_API_KEY", "QWEN_BASE_URL"),
@@ -40,6 +41,7 @@ _PROVIDER_ATTRS = {
     "ollama": ("OLLAMA_MODEL", None, "OLLAMA_BASE_URL"),
     "lmstudio": ("LMSTUDIO_MODEL", None, "LMSTUDIO_BASE_URL"),
     "strata": ("STRATA_MODEL", None, "STRATA_BASE_URL"),
+    "chatjimmy": ("CHATJIMMY_MODEL", None, "CHATJIMMY_BASE_URL"),
 }
 
 # Rough context-window sizes (tokens) for the usage meter. Estimates — set
@@ -47,6 +49,7 @@ _PROVIDER_ATTRS = {
 _PROVIDER_CONTEXT_LIMITS = {
     "gemini": 1_000_000,
     "openai": 128_000,
+    "anthropic": 200_000,
     "zhipu": 128_000,
     "deepseek": 128_000,
     "qwen": 128_000,
@@ -54,6 +57,7 @@ _PROVIDER_CONTEXT_LIMITS = {
     "ollama": 32_000,
     "lmstudio": 32_000,
     "strata": 32_000,
+    "chatjimmy": 128_000,
 }
 
 _CJK_RE = re.compile(r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]")

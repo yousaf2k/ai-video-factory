@@ -218,9 +218,14 @@ RULES:
 
 
 def is_local_provider():
-    """Check if current LLM provider is local (Ollama, LMStudio or Strata)"""
-    local_providers = ['ollama', 'lmstudio', 'strata']
-    return LLM_PROVIDER.lower() in local_providers
+    """Check if the current LLM provider must avoid parallel batch threads.
+
+    True for genuinely local servers (Ollama, LMStudio, Strata) and for free
+    community endpoints (ChatJimmy) that shouldn't be hammered with
+    concurrent requests.
+    """
+    no_parallel_providers = ['ollama', 'lmstudio', 'strata', 'chatjimmy']
+    return LLM_PROVIDER.lower() in no_parallel_providers
 
 
 def build_characters_block(characters):
