@@ -33,7 +33,7 @@ from web_ui.backend.services.agent.skills import get_skill_store
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/agent", tags=["agent"])
 
-_LLM_PROVIDERS = ["gemini", "openai", "zhipu", "deepseek", "qwen", "kimi", "ollama", "lmstudio", "strata"]
+_LLM_PROVIDERS = ["gemini", "openai", "zhipu", "deepseek", "qwen", "kimi", "ollama", "lmstudio", "strata", "chatjimmy"]
 
 # Model suggestions per provider for the settings dropdown (plus "Custom…").
 # Mirrors the Configuration page's model dropdowns/placeholders
@@ -49,6 +49,7 @@ _PROVIDER_MODELS = {
     "ollama": ["llama2"],
     "lmstudio": ["lmstudio-community/qwen2"],
     "strata": ["strata"],
+    "chatjimmy": ["llama3.1-8B"],
 }
 
 # provider -> (config model attr) used to merge the configured default in
@@ -56,6 +57,7 @@ _PROVIDER_MODEL_ATTR = {
     "gemini": "GEMINI_TEXT_MODEL", "openai": "OPENAI_MODEL", "zhipu": "ZHIPU_MODEL",
     "deepseek": "DEEPSEEK_MODEL", "qwen": "QWEN_MODEL", "kimi": "KIMI_MODEL",
     "ollama": "OLLAMA_MODEL", "lmstudio": "LMSTUDIO_MODEL", "strata": "STRATA_MODEL",
+    "chatjimmy": "CHATJIMMY_MODEL",
 }
 
 

@@ -40,6 +40,7 @@ _PROVIDER_ATTRS = {
     "ollama": ("OLLAMA_MODEL", None, "OLLAMA_BASE_URL"),
     "lmstudio": ("LMSTUDIO_MODEL", None, "LMSTUDIO_BASE_URL"),
     "strata": ("STRATA_MODEL", None, "STRATA_BASE_URL"),
+    "chatjimmy": ("CHATJIMMY_MODEL", None, "CHATJIMMY_BASE_URL"),
 }
 
 # Rough context-window sizes (tokens) for the usage meter. Estimates — set
@@ -54,6 +55,7 @@ _PROVIDER_CONTEXT_LIMITS = {
     "ollama": 32_000,
     "lmstudio": 32_000,
     "strata": 32_000,
+    "chatjimmy": 128_000,
 }
 
 _CJK_RE = re.compile(r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]")

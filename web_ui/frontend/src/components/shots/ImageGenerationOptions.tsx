@@ -26,6 +26,7 @@ import {
   DEFAULT_GEMINI_THINKING,
   decodeLegacyGeminiMode,
 } from "@/lib/geminiModes";
+import { loadGenPref, saveGenPref } from "@/lib/generationPrefs";
 
 export interface ImageGenerationOptionsValue {
   mode: string; // comfyui | gemini | geminiweb | flow
@@ -67,10 +68,19 @@ export function useImageGenerationOptions(projectKey: string, active: boolean) {
   useEffect(() => {
     if (!active) return;
 
-    const savedMode = localStorage.getItem(`image_mode_${projectKey}`) || "comfyui";
+    // Restore chain: this project's own last-used value -> the global
+    // default (mirrored on every selection change anywhere) -> the .env
+    // Global Configuration value -> hardcoded fallback. New projects have
+    // no per-project value yet, so they start from the global default.
+    const savedMode =
+      loadGenPref("image_mode", projectKey) ||
+      globalConfig?.image_generation_mode ||
+      "comfyui";
     setMode(savedMode);
 
-    const savedWf = localStorage.getItem(`image_workflow_${projectKey}`);
+    const savedWf =
+      loadGenPref("image_workflow", projectKey) ||
+      globalConfig?.image_workflow;
     if (
       savedWf &&
       (!globalConfig?.available_image_workflows ||
@@ -87,13 +97,13 @@ export function useImageGenerationOptions(projectKey: string, active: boolean) {
       localStorage.getItem(`gemini_mode_${projectKey}`)
     );
     setGeminiModel(
-      localStorage.getItem(`gemini_model_${projectKey}`) ||
+      loadGenPref("gemini_model", projectKey) ||
         legacyPair.model ||
         globalConfig?.geminiweb_model ||
         DEFAULT_GEMINI_MODEL
     );
     setGeminiThinking(
-      localStorage.getItem(`gemini_thinking_${projectKey}`) ||
+      loadGenPref("gemini_thinking", projectKey) ||
         legacyPair.thinking ||
         globalConfig?.geminiweb_thinking ||
         DEFAULT_GEMINI_THINKING
@@ -112,20 +122,20 @@ export function useImageGenerationOptions(projectKey: string, active: boolean) {
     value,
     selectMode: (val: string) => {
       setMode(val);
-      localStorage.setItem(`image_mode_${projectKey}`, val);
+      saveGenPref("image_mode", projectKey, val);
     },
     selectWorkflow: (val: string) => {
       setWorkflow(val);
-      localStorage.setItem(`image_workflow_${projectKey}`, val);
+      saveGenPref("image_workflow", projectKey, val);
     },
     changeSeed: (val: number | "") => setSeed(val),
     selectGeminiModel: (val: string) => {
       setGeminiModel(val);
-      localStorage.setItem(`gemini_model_${projectKey}`, val);
+      saveGenPref("gemini_model", projectKey, val);
     },
     selectGeminiThinking: (val: string) => {
       setGeminiThinking(val);
-      localStorage.setItem(`gemini_thinking_${projectKey}`, val);
+      saveGenPref("gemini_thinking", projectKey, val);
     },
   };
 }

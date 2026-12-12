@@ -273,11 +273,11 @@ def test_config_thinking_registry():
     import config
     assert set(config.THINKING_CONFIG_FIELDS) == {
         "gemini", "openai", "anthropic", "zhipu", "deepseek", "qwen", "kimi",
-        "ollama", "lmstudio", "strata"}
+        "ollama", "lmstudio", "strata", "chatjimmy"}
     assert config.THINKING_LEVELS == ["off", "minimal", "low", "medium", "high", "xhigh"]
     # standard levels offered uniformly for every provider
     for prov in ("gemini", "openai", "anthropic", "zhipu", "deepseek", "qwen",
-                 "kimi", "ollama", "lmstudio", "strata"):
+                 "kimi", "ollama", "lmstudio", "strata", "chatjimmy"):
         assert config.THINKING_OPTIONS[prov] == config.THINKING_LEVELS, prov
     assert config.THINKING_CONFIG_FIELDS["deepseek"] == "deepseek_thinking_level"
     assert config.THINKING_CONFIG_FIELDS["kimi"] == "kimi_thinking_level"

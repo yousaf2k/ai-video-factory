@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { loadGenPref, saveGenPref } from "@/lib/generationPrefs";
 import { X, RotateCw } from "lucide-react";
 import {
   Select,
@@ -162,10 +163,13 @@ export function GenerationDialog({
       }
 
       if (type === "music") {
-        const savedMusicMode = localStorage.getItem(`music_mode_${projectId}`) || globalConfig?.music_generation_mode || "comfyui";
+        const savedMusicMode =
+          loadGenPref("music_mode", projectId) ||
+          globalConfig?.music_generation_mode ||
+          "comfyui";
         setMusicMode(savedMusicMode);
 
-        const savedMusicWf = localStorage.getItem(`music_workflow_${projectId}`);
+        const savedMusicWf = loadGenPref("music_workflow", projectId);
         if (savedMusicWf && (!globalConfig?.available_music_workflows || globalConfig.available_music_workflows.includes(savedMusicWf))) {
           setMusicWorkflow(savedMusicWf);
         } else if (globalConfig?.available_music_workflows?.length) {
@@ -174,7 +178,7 @@ export function GenerationDialog({
           setMusicWorkflow("default");
         }
       } else if (type === "soundfx") {
-        const savedSoundfxWf = localStorage.getItem(`soundfx_workflow_${projectId}`);
+        const savedSoundfxWf = loadGenPref("soundfx_workflow", projectId) || globalConfig?.soundfx_workflow;
         if (savedSoundfxWf && (!globalConfig?.available_soundfx_workflows || globalConfig.available_soundfx_workflows.includes(savedSoundfxWf))) {
           setSoundfxWorkflow(savedSoundfxWf);
         } else if (globalConfig?.available_soundfx_workflows?.length) {
@@ -183,10 +187,13 @@ export function GenerationDialog({
           setSoundfxWorkflow("mmaudio");
         }
       } else if (type === "video") {
-        const savedVideoMode = localStorage.getItem(`video_mode_${projectId}`) || "comfyui";
+        const savedVideoMode =
+          loadGenPref("video_mode", projectId) ||
+          globalConfig?.video_generation_mode ||
+          "comfyui";
         setMode(savedVideoMode);
-        
-        const savedVideoWf = localStorage.getItem(`video_workflow_${projectId}`);
+
+        const savedVideoWf = loadGenPref("video_workflow", projectId) || globalConfig?.video_workflow;
         if (savedVideoWf && (!globalConfig?.available_video_workflows || globalConfig.available_video_workflows.includes(savedVideoWf))) {
           setWorkflow(savedVideoWf);
         } else if (globalConfig?.available_video_workflows?.length) {
@@ -194,8 +201,8 @@ export function GenerationDialog({
         } else {
           setWorkflow("wan22");
         }
-        
-        const savedSoundfxWf = localStorage.getItem(`soundfx_workflow_${projectId}`);
+
+        const savedSoundfxWf = loadGenPref("soundfx_workflow", projectId) || globalConfig?.soundfx_workflow;
         if (savedSoundfxWf && (!globalConfig?.available_soundfx_workflows || globalConfig.available_soundfx_workflows.includes(savedSoundfxWf))) {
           setSoundfxWorkflow(savedSoundfxWf);
         } else if (globalConfig?.available_soundfx_workflows?.length) {
@@ -203,31 +210,31 @@ export function GenerationDialog({
         } else {
           setSoundfxWorkflow("mmaudio");
         }
-        
-        const savedAppend = localStorage.getItem(`video_append_${projectId}`);
+
+        const savedAppend = loadGenPref("video_append", projectId);
         if (savedAppend) setAppendImagePrompt(savedAppend);
-        
-        const savedSoundFX = localStorage.getItem(`video_soundfx_${projectId}`);
+
+        const savedSoundFX = loadGenPref("video_soundfx", projectId);
         if (savedSoundFX) setGenerateSoundFX(savedSoundFX === "true");
-        
-        const savedDraft = localStorage.getItem(`video_draft_${projectId}`);
+
+        const savedDraft = loadGenPref("video_draft", projectId);
         if (savedDraft) setDraftLowResVideo(savedDraft === "true");
 
-        const savedNoMusic = localStorage.getItem(`video_no_music_${projectId}`);
+        const savedNoMusic = loadGenPref("video_no_music", projectId);
         setNoMusic(savedNoMusic === "true");
 
-        const savedRes = localStorage.getItem(`video_resolution_${projectId}`);
+        const savedRes = loadGenPref("video_resolution", projectId);
         if (savedRes) setResolution(savedRes);
- 
+
         const legacyPair = decodeLegacyGeminiMode(localStorage.getItem(`gemini_mode_${projectId}`));
         setGeminiModel(
-          localStorage.getItem(`gemini_model_${projectId}`) ||
+          loadGenPref("gemini_model", projectId) ||
           legacyPair.model ||
           globalConfig?.geminiweb_model ||
           DEFAULT_GEMINI_MODEL
         );
         setGeminiThinking(
-          localStorage.getItem(`gemini_thinking_${projectId}`) ||
+          loadGenPref("gemini_thinking", projectId) ||
           legacyPair.thinking ||
           globalConfig?.geminiweb_thinking ||
           DEFAULT_GEMINI_THINKING
@@ -406,7 +413,7 @@ export function GenerationDialog({
                   value={mode}
                   onValueChange={(val) => {
                     setMode(val);
-                    localStorage.setItem(`video_mode_${projectId}`, val);
+                    saveGenPref("video_mode", projectId, val);
                   }}
                 >
                   <SelectTrigger>
@@ -434,7 +441,7 @@ export function GenerationDialog({
                       value={geminiModel}
                       onValueChange={(val) => {
                         setGeminiModel(val);
-                        localStorage.setItem(`gemini_model_${projectId}`, val);
+                        saveGenPref("gemini_model", projectId, val);
                       }}
                     >
                       <SelectTrigger>
@@ -455,7 +462,7 @@ export function GenerationDialog({
                       value={geminiThinking}
                       onValueChange={(val) => {
                         setGeminiThinking(val);
-                        localStorage.setItem(`gemini_thinking_${projectId}`, val);
+                        saveGenPref("gemini_thinking", projectId, val);
                       }}
                     >
                       <SelectTrigger>
@@ -480,7 +487,7 @@ export function GenerationDialog({
                     value={workflow}
                     onValueChange={(val) => {
                       setWorkflow(val);
-                      localStorage.setItem(`video_workflow_${projectId}`, val);
+                      saveGenPref("video_workflow", projectId, val);
                     }}
                   >
                     <SelectTrigger>
@@ -507,7 +514,7 @@ export function GenerationDialog({
                   value={appendImagePrompt}
                   onValueChange={(val) => {
                     setAppendImagePrompt(val);
-                    localStorage.setItem(`video_append_${projectId}`, val);
+                    saveGenPref("video_append", projectId, val);
                   }}
                 >
                   <SelectTrigger className="h-8 text-xs">
@@ -529,7 +536,7 @@ export function GenerationDialog({
                   checked={noMusic}
                   onChange={(e) => {
                     setNoMusic(e.target.checked);
-                    localStorage.setItem(`video_no_music_${projectId}`, e.target.checked.toString());
+                    saveGenPref("video_no_music", projectId, e.target.checked.toString());
                   }}
                   className="w-4 h-4 rounded border-gray-300 text-primary focus:ring-primary cursor-pointer accent-primary"
                 />
@@ -545,7 +552,7 @@ export function GenerationDialog({
                   checked={generateSoundFX}
                   onChange={(e) => {
                     setGenerateSoundFX(e.target.checked);
-                    localStorage.setItem(`video_soundfx_${projectId}`, e.target.checked.toString());
+                    saveGenPref("video_soundfx", projectId, e.target.checked.toString());
                   }}
                   className="w-4 h-4 rounded border-gray-300 text-primary focus:ring-primary cursor-pointer accent-primary"
                 />
@@ -565,7 +572,7 @@ export function GenerationDialog({
                         value={soundfxWorkflow}
                         onValueChange={(val) => {
                           setSoundfxWorkflow(val);
-                          localStorage.setItem(`soundfx_workflow_${projectId}`, val);
+                          saveGenPref("soundfx_workflow", projectId, val);
                         }}
                       >
                         <SelectTrigger className="h-7 text-[10px]">
@@ -608,7 +615,7 @@ export function GenerationDialog({
                   value={resolution}
                   onValueChange={(val) => {
                     setResolution(val);
-                    localStorage.setItem(`video_resolution_${projectId}`, val);
+                    saveGenPref("video_resolution", projectId, val);
                   }}
                 >
                   <SelectTrigger className="h-8 text-xs">
@@ -674,7 +681,7 @@ export function GenerationDialog({
                 value={musicMode}
                 onValueChange={(val) => {
                   setMusicMode(val);
-                  localStorage.setItem(`music_mode_${projectId}`, val);
+                  saveGenPref("music_mode", projectId, val);
                 }}
               >
                 <SelectTrigger>
@@ -695,7 +702,7 @@ export function GenerationDialog({
                     value={musicWorkflow}
                     onValueChange={(val) => {
                       setMusicWorkflow(val);
-                      localStorage.setItem(`music_workflow_${projectId}`, val);
+                      saveGenPref("music_workflow", projectId, val);
                     }}
                   >
                     <SelectTrigger>
@@ -743,7 +750,7 @@ export function GenerationDialog({
                 value={soundfxWorkflow}
                 onValueChange={(val) => {
                   setSoundfxWorkflow(val);
-                  localStorage.setItem(`soundfx_workflow_${projectId}`, val);
+                  saveGenPref("soundfx_workflow", projectId, val);
                 }}
               >
                 <SelectTrigger>

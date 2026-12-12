@@ -55,6 +55,10 @@ _CONFIG_FIELDS: Dict[str, Tuple[str, str, str]] = {
     "lmstudio_model":               ("LMSTUDIO_MODEL", "LMSTUDIO_MODEL", "str"),
     "strata_base_url":              ("STRATA_BASE_URL", "STRATA_BASE_URL", "str"),
     "strata_model":                 ("STRATA_MODEL", "STRATA_MODEL", "str"),
+    "chatjimmy_base_url":           ("CHATJIMMY_BASE_URL", "CHATJIMMY_BASE_URL", "str"),
+    "chatjimmy_model":              ("CHATJIMMY_MODEL", "CHATJIMMY_MODEL", "str"),
+    "chatjimmy_system_prompt":      ("CHATJIMMY_SYSTEM_PROMPT", "CHATJIMMY_SYSTEM_PROMPT", "str"),
+    "chatjimmy_top_k":              ("CHATJIMMY_TOP_K", "CHATJIMMY_TOP_K", "int"),
     "llm_max_tokens":               ("LLM_MAX_TOKENS", "LLM_MAX_TOKENS", "int"),
     # AI Agent Assistant (Web UI left-panel agent)
     "agent_llm_provider":           ("AGENT_LLM_PROVIDER", "AGENT_LLM_PROVIDER", "str"),
@@ -96,6 +100,9 @@ _CONFIG_FIELDS: Dict[str, Tuple[str, str, str]] = {
     "strata_max_tokens":            ("STRATA_MAX_TOKENS", "STRATA_MAX_TOKENS", "str"),
     "strata_shot_batch_size":       ("STRATA_SHOT_BATCH_SIZE", "STRATA_SHOT_BATCH_SIZE", "str"),
     "strata_parallel_batch_threads": ("STRATA_PARALLEL_BATCH_THREADS", "STRATA_PARALLEL_BATCH_THREADS", "str"),
+    "chatjimmy_max_tokens":         ("CHATJIMMY_MAX_TOKENS", "CHATJIMMY_MAX_TOKENS", "str"),
+    "chatjimmy_shot_batch_size":    ("CHATJIMMY_SHOT_BATCH_SIZE", "CHATJIMMY_SHOT_BATCH_SIZE", "str"),
+    "chatjimmy_parallel_batch_threads": ("CHATJIMMY_PARALLEL_BATCH_THREADS", "CHATJIMMY_PARALLEL_BATCH_THREADS", "str"),
     # Thinking / reasoning effort per provider (custom values pass through)
     "zhipu_reasoning_effort":       ("ZHIPU_REASONING_EFFORT", "ZHIPU_REASONING_EFFORT", "str"),
     "openai_reasoning_effort":      ("OPENAI_REASONING_EFFORT", "OPENAI_REASONING_EFFORT", "str"),
@@ -107,6 +114,7 @@ _CONFIG_FIELDS: Dict[str, Tuple[str, str, str]] = {
     "ollama_thinking_level":        ("OLLAMA_THINKING_LEVEL", "OLLAMA_THINKING_LEVEL", "str"),
     "lmstudio_thinking_level":      ("LMSTUDIO_THINKING_LEVEL", "LMSTUDIO_THINKING_LEVEL", "str"),
     "strata_thinking_level":        ("STRATA_THINKING_LEVEL", "STRATA_THINKING_LEVEL", "str"),
+    "chatjimmy_thinking_level":     ("CHATJIMMY_THINKING_LEVEL", "CHATJIMMY_THINKING_LEVEL", "str"),
     # Generation engines
     "image_generation_mode":        ("IMAGE_GENERATION_MODE", "IMAGE_GENERATION_MODE", "str"),
     "image_workflow":               ("IMAGE_WORKFLOW", "IMAGE_WORKFLOW", "str"),
@@ -514,6 +522,7 @@ _PROVIDER_ATTRS: Dict[str, Tuple[str, Optional[str], Optional[str]]] = {
     "ollama":   ("OLLAMA_MODEL", None, "OLLAMA_BASE_URL"),
     "lmstudio": ("LMSTUDIO_MODEL", None, "LMSTUDIO_BASE_URL"),
     "strata":   ("STRATA_MODEL", None, "STRATA_BASE_URL"),
+    "chatjimmy": ("CHATJIMMY_MODEL", None, "CHATJIMMY_BASE_URL"),
 }
 
 
