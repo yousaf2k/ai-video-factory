@@ -93,7 +93,7 @@ def _strip_bracket_tags(script):
     return re.sub(r" +", " ", cleaned).strip()
 
 
-def generate_narration_audio(script, output_path, tts_method="local", tts_workflow="default", voice="default", seed=None):
+def generate_narration_audio(script, output_path, tts_method="local", tts_workflow="default", voice="default", seed=None, voice_slot=None):
     """
     Generate narration audio from script using TTS.
 
@@ -104,6 +104,9 @@ def generate_narration_audio(script, output_path, tts_method="local", tts_workfl
         tts_workflow: Key in config.TTS_WORKFLOWS (if tts_method="comfyui")
         voice: Voice selection (model-dependent)
         seed: ComfyUI TTS seed (comfyui method only; None = workflow's baked-in seed)
+        voice_slot: Encoded Drama3 voice filename wired into the workflow's
+            optional [voice_in] Drama3LoadVoice slot (comfyui only; None prunes
+            the slot so the model invents a voice)
 
     Returns:
         Path to generated audio file, or None if failed
@@ -118,7 +121,7 @@ def generate_narration_audio(script, output_path, tts_method="local", tts_workfl
     os.makedirs(os.path.dirname(output_path), exist_ok=True)
 
     if tts_method == "comfyui":
-        return _generate_with_comfyui(script, output_path, tts_workflow, voice, seed=seed)
+        return _generate_with_comfyui(script, output_path, tts_workflow, voice, seed=seed, voice_slot=voice_slot)
     elif tts_method == "elevenlabs":
         return _generate_with_elevenlabs(script, output_path, voice)
     else:
@@ -321,6 +324,10 @@ def _inject_voice_input(workflow, voice):
         for node_id, node_data in workflow.items():
             if not isinstance(node_data, dict) or 'inputs' not in node_data:
                 continue
+            # Drama3LoadVoice takes an encoded voice FILENAME (a server-side
+            # combo), never a voice name — the narrator slot wiring owns it
+            if node_data.get('class_type') == 'Drama3LoadVoice':
+                continue
             for key, value in list(node_data['inputs'].items()):
                 key_l = str(key).lower()
                 if not isinstance(value, str) or _looks_like_model_file(value):
@@ -341,7 +348,7 @@ def _inject_voice_input(workflow, voice):
         _try_inject(exact_only=False)
 
 
-def _generate_with_comfyui(script, output_path, workflow_name, voice, seed=None):
+def _generate_with_comfyui(script, output_path, workflow_name, voice, seed=None, voice_slot=None):
     """
     Generate audio using ComfyUI TTS workflow.
 
@@ -351,6 +358,8 @@ def _generate_with_comfyui(script, output_path, workflow_name, voice, seed=None)
         workflow_name: Key in config.TTS_WORKFLOWS
         voice: Voice model name
         seed: Seed for the workflow's [seed] node (None = workflow's baked-in seed)
+        voice_slot: Encoded Drama3 voice filename for the workflow's optional
+            [voice_in] slot (None prunes it so the model invents a voice)
 
     Returns:
         Path to generated audio or None
@@ -366,6 +375,12 @@ def _generate_with_comfyui(script, output_path, workflow_name, voice, seed=None)
         if not workflow_path or not os.path.exists(workflow_path):
             logger.error(f"TTS workflow path not found: {workflow_path}")
             return None
+
+        # The narrator voice slot speaks for <|speaker:0|> — untagged text
+        # never engages a wired Drama3 voice slot (the model invents a voice
+        # instead), so a wired narration script is tagged as speaker 0
+        if voice_slot:
+            script = f"<|speaker:0|> {script}"
 
         # Load workflow template
         with open(workflow_path, 'r', encoding='utf-8') as f:
@@ -399,6 +414,12 @@ def _generate_with_comfyui(script, output_path, workflow_name, voice, seed=None)
         # Values that look like model files (Drama3's "model_name":
         # "*.safetensors") are never touched, so loader nodes survive.
         _inject_voice_input(workflow, voice)
+
+        # Narrator voice slot: wire the encoded Drama3 voice into the
+        # workflow's optional [voice_in] Drama3LoadVoice, or prune the slot so
+        # the model invents a voice (an empty combo value fails validation)
+        from core.voice_references import apply_narration_voice_slot
+        apply_narration_voice_slot(workflow, voice_slot)
 
         # Sticky seed: written into the workflow's [seed] node (often the same
         # node as the text input, e.g. Drama3Generate). For Drama3 the seed
@@ -546,7 +567,7 @@ def _generate_with_local_tts(script, output_path, voice, max_retries=3):
         return None
 
 
-def generate_scene_narration(project_id, scene_id, text, tts_method=None, tts_workflow=None, voice=None, seed=None):
+def generate_scene_narration(project_id, scene_id, text, tts_method=None, tts_workflow=None, voice=None, seed=None, voice_slot=None):
     """
     Generate narration for a single scene with versioning.
 
@@ -559,6 +580,8 @@ def generate_scene_narration(project_id, scene_id, text, tts_method=None, tts_wo
         tts_workflow: Optional override for TTS workflow
         voice: Optional override for voice
         seed: ComfyUI TTS seed (comfyui method only)
+        voice_slot: Encoded Drama3 voice filename for the narrator voice slot
+            (comfyui method only)
 
     Returns:
         Dictionary with status and paths
@@ -605,7 +628,8 @@ def generate_scene_narration(project_id, scene_id, text, tts_method=None, tts_wo
         tts_method=tts_method,
         tts_workflow=tts_workflow,
         voice=voice,
-        seed=seed
+        seed=seed,
+        voice_slot=voice_slot
     )
     
     if generated_path:

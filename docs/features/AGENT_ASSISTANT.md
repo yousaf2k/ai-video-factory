@@ -26,7 +26,7 @@ project files.
 Chat (WS) ──► AgentEngine ──► LLM (any provider, JSON tool-call protocol)
                  │  ▲
                  ▼  │ tool results
-             Tool registry (56 built-in tools wrapping the backend services)
+             Tool registry (62 built-in tools wrapping the backend services)
                  ├── Projects / Story / Scenes / Characters / Shots
                  ├── Generation queue (images, videos, SFX, narration, replan)
                  ├── Workflows / Directors / App config / Asset library
@@ -38,6 +38,14 @@ Chat (WS) ──► AgentEngine ──► LLM (any provider, JSON tool-call prot
 - **Provider-agnostic**: the agent works with every supported LLM (Gemini,
   OpenAI, Zhipu, DeepSeek, Qwen, Kimi, Ollama, LM Studio) — native
   function-calling is not required; tool calls travel as JSON in the prompt.
+- **Self-correcting protocol**: models occasionally drift out of the tool-call
+  format — announcing actions in prose ("I'll check the shots first…"),
+  leaking native markup (DeepSeek DSML `<invoke>` tags), or returning an empty
+  reply. The engine parses the common drift shapes (DSML invoke blocks,
+  `<tool_call>` wrappers, `{"name": …}` objects with arguments); if a reply
+  still carries no tool call and reads as un-acted intent, it nudges the model
+  back with the exact block format instead of ending the turn empty-handed
+  (`AGENT_MAX_NUDGES`, default 3, 0 = old accept-as-final behaviour).
 - **Streaming**: chat runs over WebSocket (`/api/agent/ws`); the UI shows each
   tool call and result live while the agent works. A blocking
   `POST /api/agent/chat` fallback exists.
@@ -100,7 +108,7 @@ API keys/base URLs come from the regular Configuration page per provider.
 
 ### Tools (enable/disable)
 
-57 built-in tools grouped by category — toggle any of them in
+62 built-in tools grouped by category — toggle any of them in
 **Agent → Settings → Tools**. Dangerous tools (delete project/shot/scene/
 character/file) are hidden behind a master switch in **General**.
 
@@ -183,7 +191,7 @@ Their tools appear to the agent as `mcp__<server>__<tool>`. No extra Python
 dependencies — the MCP client (stdio + HTTP) is implemented in-repo.
 
 **This project is itself an MCP server**: `mcp_server/server.py` exposes the
-same 56-tool registry to Claude Desktop, Cursor, ZCode, etc. over stdio JSON-RPC
+same 62-tool registry to Claude Desktop, Cursor, ZCode, etc. over stdio JSON-RPC
 (see `mcp_server/README.md` for client configs).
 
 ## API

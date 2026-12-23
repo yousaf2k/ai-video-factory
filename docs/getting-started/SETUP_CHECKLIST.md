@@ -87,7 +87,7 @@ python web_ui/start.py
 
 Then in the browser (http://localhost:3000):
 1. Click **New Project** and enter your idea (e.g., "A futuristic city at sunset")
-2. Pick a story director and shots director, then generate the story
+2. Pick a scene director and shots director, then generate the story
 3. Continue through scenes → shots → images → videos, watching progress live
 
 Verify:

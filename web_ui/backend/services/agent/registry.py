@@ -229,13 +229,16 @@ _PROJECT_TYPE_NAMES = {1: "documentary", 2: "then_vs_now", 3: "movie", 4: "asmr"
 @tool(
     "create_project", "projects",
     "Create a new project (optionally blank — just an idea and settings). "
-    "Use generate_story afterwards to produce scenes/shots via LLM. project_type "
+    "Use generate_master_script then generate_scenes afterwards to produce the "
+    "script and scenes via LLM (or generate_story for both at once). project_type "
     "takes a NAME: 'documentary' | 'movie' | 'then_vs_now' | 'asmr'.",
     _obj({
         "idea": _s("The video idea/description (required)"),
         "project_type": _s("documentary, movie, then_vs_now or asmr (cinematic films = 'movie')",
                            enum=["documentary", "movie", "then_vs_now", "asmr"]),
-        "story_director": _s("Story director name/path", default="default"),
+        "scene_director": _s("Scene director name/path (director type 'scenes')", default="default"),
+        "master_script_director": _s("Master script director name/path; omit to resolve from the scene director's family"),
+        "story_director": _s("DEPRECATED — old name of scene_director"),
         "shots_director": _s("Shots director name/path", default="default"),
         "prompt_mode": _s("'video' (timestamped H3) or 'motion'", enum=["video", "motion"]),
         "video_generation_type": _s("t2v, i2v or r2v", enum=["t2v", "i2v", "r2v"]),
@@ -252,7 +255,8 @@ def tool_create_project(args: dict) -> Any:
     if prompt_mode is not None and prompt_mode not in ("video", "motion"):
         raise ValueError(f"prompt_mode must be 'video' or 'motion' (got {prompt_mode!r})")
     fields = {k: args[k] for k in (
-        "idea", "story_director", "shots_director", "prompt_mode",
+        "idea", "scene_director", "master_script_director", "story_director",
+        "shots_director", "prompt_mode",
         "video_generation_type", "r2v_mode", "total_duration", "max_shot_duration",
         "aspect_ratio") if args.get(k) is not None}
     fields["project_type"] = project_type
@@ -261,7 +265,8 @@ def tool_create_project(args: dict) -> Any:
     return {"created": True,
             "project_type": _PROJECT_TYPE_NAMES.get(project_type, project_type),
             "project": {k: data.get(k) for k in (
-                "project_id", "idea", "aspect_ratio", "story_director", "shots_director",
+                "project_id", "idea", "aspect_ratio", "scene_director",
+                "master_script_director", "shots_director",
                 "video_generation_type", "r2v_mode", "prompt_mode")}}
 
 
@@ -270,7 +275,9 @@ def tool_create_project(args: dict) -> Any:
     "Update project settings: idea, directors, prompt mode, video generation type, r2v mode, aspect ratio.",
     _obj({
         "project_id": _s("Project ID"), "idea": _s(), "completed": _b(),
-        "story_director": _s(), "shots_director": _s(),
+        "scene_director": _s(), "master_script_director": _s(),
+        "story_director": _s("DEPRECATED — old name of scene_director"),
+        "shots_director": _s(),
         "prompt_mode": _s(enum=["video", "motion"]),
         "video_generation_type": _s(enum=["t2v", "i2v", "r2v"]),
         "r2v_mode": _s(enum=["standard", "singularity"]),
@@ -282,7 +289,8 @@ def tool_update_project(args: dict) -> Any:
     from web_ui.backend.models.project import UpdateProjectRequest
     (project_id,) = _require(args, "project_id")
     fields = {k: args[k] for k in (
-        "idea", "completed", "story_director", "shots_director", "prompt_mode",
+        "idea", "completed", "scene_director", "master_script_director", "story_director",
+        "shots_director", "prompt_mode",
         "video_generation_type", "r2v_mode", "aspect_ratio", "max_shot_duration")
         if args.get(k) is not None}
     _svc().update_project(project_id, UpdateProjectRequest(**fields))
@@ -367,11 +375,13 @@ def tool_update_story(args: dict) -> Any:
 
 @tool(
     "generate_story", "story",
-    "Generate (or regenerate) the story + shots for a project via its story director. "
-    "LLM call — takes 10-60s. This overwrites the existing story and shots.",
+    "Generate (or regenerate) the whole story for a project in ONE call: the master "
+    "script via the master script director, then the scenes via the scene director. "
+    "LLM call — takes 10-60s. This overwrites the existing story and shots. For the "
+    "staged flow, use generate_master_script then generate_scenes.",
     _obj({
         "project_id": _s(),
-        "director": _s("Story director override (default: the project's director)", default=""),
+        "director": _s("Scene director override (default: the project's director)", default=""),
     }, ["project_id"]),
 )
 def tool_generate_story(args: dict) -> Any:
@@ -411,7 +421,8 @@ def tool_generate_story(args: dict) -> Any:
                 target_length=target_length, aspect_ratio=aspect_ratio)
         else:
             from core.story_engine import build_story
-            story_json = build_story(idea, director or meta.get("story_director", "default"),
+            story_json = build_story(idea, director or meta.get("scene_director")
+                                     or meta.get("story_director") or "default",
                                      target_length, aspect_ratio)
         story = json.loads(story_json)
         shots = story.pop("shots", [])
@@ -434,6 +445,141 @@ def tool_generate_story(args: dict) -> Any:
     broadcast({"type": "completed", "generation_type": "story"})
     return {"generated": True, "title": story.get("title"),
             "scenes": len(story.get("scenes", [])), "shots": len(shots)}
+
+
+def _broadcast_stage(project_id: str, generation_type: str, message_type: str = "progress",
+                     progress: int = 10):
+    """Best-effort WebSocket event for a story-stage tool ('progress' or 'cancelled')."""
+    try:
+        from web_ui.backend.websocket.manager import manager
+        message = {"project_id": project_id, "type": message_type,
+                   "generation_type": generation_type}
+        if message_type == "progress":
+            message["progress"] = progress
+        manager.broadcast_sync(project_id, message)
+    except Exception:  # noqa: BLE001 — progress events are best-effort
+        pass
+
+
+@tool(
+    "generate_master_script", "story",
+    "Story stage 1: generate the project's master script from its idea via the master "
+    "script director. LLM call — takes 10-60s. The script is saved for review; the "
+    "scenes are generated from it with generate_scenes. Not for then_vs_now/asmr or "
+    "prompts-file projects (use generate_story there).",
+    _obj({
+        "project_id": _s(),
+        "director": _s("Master script director override (default: the project's choice, "
+                       "then the scene director's family default)", default=""),
+    }, ["project_id"]),
+)
+def tool_generate_master_script(args: dict) -> Any:
+    (project_id,) = _require(args, "project_id")
+    director = args.get("director") or ""
+    _broadcast_stage(project_id, "master_script")
+    try:
+        from core.story_engine import generate_master_script
+        from core.story_stages import MASTER_SCRIPT_DIRECTOR_KEY, SCENE_DIRECTOR_KEY
+        pm = _pm()
+        meta = pm.load_project(project_id)
+        target_length = meta.get("total_duration") or getattr(config, "TARGET_VIDEO_LENGTH", None)
+        script = generate_master_script(
+            meta["idea"],
+            meta.get(SCENE_DIRECTOR_KEY) or "default",
+            target_length,
+            master_script_director=director or meta.get(MASTER_SCRIPT_DIRECTOR_KEY),
+        )
+        script["project_type"] = meta.get("project_type", 1)
+        script["aspect_ratio"] = meta.get("aspect_ratio", "16:9")
+        if target_length is not None:
+            script["total_duration"] = int(target_length)
+        pm.save_master_script(project_id, script)
+    except Exception:
+        _broadcast_stage(project_id, "master_script", message_type="cancelled")
+        raise
+    _broadcast_stage(project_id, "completed")
+    return {"generated": True, "title": script.get("title"),
+            "master_script_director": script.get("master_script_director"),
+            "master_script_words": len(str(script.get("master_script", "")).split())}
+
+
+@tool(
+    "get_master_script", "story",
+    "Read the project's master script (story stage 1) and whether its scenes are up "
+    "to date with it.",
+    _obj({"project_id": _s()}, ["project_id"]),
+)
+def tool_get_master_script(args: dict) -> Any:
+    (project_id,) = _require(args, "project_id")
+    from core.story_stages import scenes_are_stale
+    pm = _pm()
+    meta = pm.load_project(project_id)
+    if not meta:
+        raise ValueError(f"Project '{project_id}' not found")
+    story = pm.get_story(project_id) or {}
+    script = str(story.get("master_script") or "")
+    if not script.strip():
+        raise ValueError("No master script yet — generate one with generate_master_script")
+    return {"master_script": script[:20_000], "truncated": len(script) > 20_000,
+            "master_script_director": meta.get("master_script_director"),
+            "has_scenes": bool(story.get("scenes")),
+            "scenes_stale": scenes_are_stale(meta, story)}
+
+
+@tool(
+    "update_master_script", "story",
+    "Replace the project's master script text (a user edit, no LLM call). The scenes "
+    "generated from the old script become out of date — regenerate them with "
+    "generate_scenes.",
+    _obj({"project_id": _s(), "master_script": _s("The full master script text")},
+         ["project_id", "master_script"]),
+)
+def tool_update_master_script(args: dict) -> Any:
+    (project_id, master_script) = _require(args, "project_id", "master_script")
+    _pm().update_master_script(project_id, master_script)
+    return {"updated": True, "project_id": project_id}
+
+
+@tool(
+    "generate_scenes", "story",
+    "Story stage 2: break the project's saved master script into scenes via the scene "
+    "director. LLM call — takes 10-60s. Requires a master script (generate_master_script "
+    "first, or use generate_story for both stages at once). Existing shots are left "
+    "untouched.",
+    _obj({
+        "project_id": _s(),
+        "director": _s("Scene director override (default: the project's director)", default=""),
+    }, ["project_id"]),
+)
+def tool_generate_scenes(args: dict) -> Any:
+    (project_id,) = _require(args, "project_id")
+    director = args.get("director") or ""
+    _broadcast_stage(project_id, "scenes")
+    try:
+        from core.story_engine import generate_scenes as run_generate_scenes
+        from core.story_stages import SCENE_DIRECTOR_KEY
+        pm = _pm()
+        meta = pm.load_project(project_id)
+        story = pm.get_story(project_id) or {}
+        master_script = str(story.get("master_script") or "").strip()
+        if not master_script:
+            raise ValueError("No master script saved yet — generate one with "
+                             "generate_master_script first")
+        target_length = meta.get("total_duration") or getattr(config, "TARGET_VIDEO_LENGTH", None)
+        scene_story = run_generate_scenes(
+            meta["idea"], master_script,
+            director or meta.get(SCENE_DIRECTOR_KEY) or "default",
+            target_length, meta.get("aspect_ratio", "16:9"),
+            master_data=story,
+        )
+        scene_story["project_type"] = scene_story.get("project_type") or meta.get("project_type", 1)
+        pm.save_story(project_id, json.dumps(scene_story, ensure_ascii=False, indent=2))
+    except Exception:
+        _broadcast_stage(project_id, "scenes", message_type="cancelled")
+        raise
+    _broadcast_stage(project_id, "completed")
+    return {"generated": True, "title": scene_story.get("title"),
+            "scenes": len(scene_story.get("scenes", []))}
 
 
 # ============================================================== SCENES tools
@@ -573,6 +719,36 @@ async def tool_generate_scene_narration(args: dict) -> Any:
     return {"started": True, "project_id": project_id, "scene_id": str(scene_id)}
 
 
+@tool(
+    "generate_scene_dialogue", "scenes",
+    "Start dialogue audio generation for one scene — speaks the scene's scripted dialogue "
+    "with Drama3 voice references (comfyui) or per-speaker edge-tts/ElevenLabs voices "
+    "(non-blocking background task).",
+    _obj({
+        "project_id": _s(), "scene_id": _s("scene_id label from story.json, e.g. '1'"),
+        "tts_method": _s("comfyui (default), local, or elevenlabs"),
+        "tts_workflow": _s("voice workflow override (comfyui)"),
+        "output_mode": _s("'combined' (default) or 'per_line'"),
+        "seed": _s("sticky ComfyUI seed override"),
+    }, ["project_id", "scene_id"]),
+)
+async def tool_generate_scene_dialogue(args: dict) -> Any:
+    (project_id, scene_id) = _require(args, "project_id", "scene_id")
+    seed = args.get("seed")
+    task = asyncio.create_task(_gen().regenerate_scene_dialogue(
+        project_id, str(scene_id),
+        tts_method=args.get("tts_method"), tts_workflow=args.get("tts_workflow"),
+        output_mode=args.get("output_mode"),
+        seed=int(seed) if seed is not None else None))
+    # Detach but surface immediate failures (bad scene id etc.) within 1s.
+    await asyncio.sleep(0)
+    try:
+        await asyncio.wait_for(asyncio.shield(task), timeout=1.0)
+    except asyncio.TimeoutError:
+        pass
+    return {"started": True, "project_id": project_id, "scene_id": str(scene_id)}
+
+
 # ========================================================= CHARACTERS category
 
 @tool(
@@ -594,6 +770,9 @@ def tool_list_characters(args: dict) -> Any:
             "image_prompt": (ch.get("image_prompt") or "")[:200] or None,
             "has_reference": bool(ch.get("character_reference_image_path")
                                   or ch.get("then_reference_image_path")),
+            "voice_only": bool(ch.get("voice_only")),
+            "has_voice_reference": bool(ch.get("voice_reference_path")),
+            "drama3_voice": ch.get("drama3_voice"),
         })
     return {"characters": out, "count": len(out)}
 
@@ -1195,8 +1374,9 @@ def tool_write_workflow(args: dict) -> Any:
 
 @tool(
     "list_directors", "directors",
-    "Compact index of story/shots director ids (flat lists — ids are full paths like "
-    "'documentary/netflix_documentary'). Use read_director for a director's content.",
+    "Compact index of director ids per stage — 'master_script', 'scenes' and 'shots' "
+    "(flat lists; ids are full paths like 'documentary/netflix_documentary' or "
+    "'movie/marvel_action'). Use read_director for a director's content.",
 )
 def tool_list_directors(args: dict) -> Any:
     from core.director_loader import get_director_loader
@@ -1219,8 +1399,10 @@ def tool_list_directors(args: dict) -> Any:
 
 @tool(
     "read_director", "directors",
-    "Read a director's raw markdown prompt (director_type: 'story' or 'shots').",
-    _obj({"director_type": _s(enum=["story", "shots"]), "director_id": _s("Director name/path")},
+    "Read a director's raw markdown prompt (director_type: 'master_script', 'scenes', "
+    "'shots' — 'story' is the old name of 'scenes').",
+    _obj({"director_type": _s(enum=["master_script", "scenes", "shots", "story"]),
+          "director_id": _s("Director name/path")},
          ["director_type", "director_id"]),
 )
 def tool_read_director(args: dict) -> Any:
@@ -1236,8 +1418,8 @@ def tool_read_director(args: dict) -> Any:
     "Create or overwrite a director markdown file. Use {USER_INPUT} for the dynamic slot "
     "and {{include:name}} for composition.",
     _obj({
-        "director_type": _s(enum=["story", "shots"]),
-        "director_id": _s("Path under directors/<type>/, e.g. 'movie/horror'"),
+        "director_type": _s(enum=["master_script", "scenes", "shots", "story"]),
+        "director_id": _s("Path under directors/<type>/, e.g. 'movie/horror' or 'movie/marvel_action'"),
         "content": _s("Markdown content"),
     }, ["director_type", "director_id", "content"]),
 )
@@ -1577,7 +1759,8 @@ def tool_project_overview(args: dict) -> Any:
         "project_id": project_id,
         "idea": meta.get("idea"),
         "project_type": meta.get("project_type"),
-        "story_director": meta.get("story_director"),
+        "scene_director": meta.get("scene_director"),
+        "master_script_director": meta.get("master_script_director"),
         "shots_director": meta.get("shots_director"),
         "video_generation_type": mode,
         "r2v_mode": meta.get("r2v_mode"),

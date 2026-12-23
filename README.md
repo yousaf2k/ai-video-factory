@@ -88,15 +88,21 @@ directors/
     └── videoprompt/   # Video-model-specific prompt rules (e.g. MiniMax H3)
 ```
 
-#### Available Story Directors
+#### Available Directors
+
+Story runs in three stages — Master Script Director (`directors/master_script/`),
+Scene Director (`directors/scenes/`) and Shots Director (`directors/shots/`).
+See [Story Stages](docs/features/STORY_STAGES.md).
+
+**Scene directors** (the old "story directors"):
 
 - **Documentary**: `default`, `netflix_documentary`, `youtube_documentary`, `youtube_news`, `time_traveler`, plus historical packs (`greek_*`, `roman_kingdom`, `indus_valley`, `plague_of_athens`, `persian_empire`, `prehistoric_*`).
-- **Movie**: `action`, `horror`, `comedy`, `cyberpunk`, `drama`, `fantasy`, `mystery`, `romance`, `scifi`, `thriller`, `western`.
+- **Movie**: `action`, `horror`, `comedy`, `cyberpunk`, `drama`, `fantasy`, `mystery`, `romance`, `scifi`, `thriller`, `western`, `marvel_action`.
 - **Specialized**: `asmr/asmr_glass_cutting`, `then_vs_now` ⭐, `selfie_vlogger`.
 
 #### How to Create a Custom Director
 
-1. **Select a category** (e.g., `directors/story/documentary/`)
+1. **Select a category** (e.g., `directors/scenes/documentary/`)
 2. **Create a new `.md` file** (e.g., `my_special_director.md`)
 3. **Write the system prompt** using the `{USER_INPUT}` placeholder for the dynamic prompt.
 4. **Leverage Modularity**: You can include base files and contexts using the `{{include:name}}` directive, e.g. `{{include:base_standard}}` (handled by `DirectorLoader`; name has no `.md` extension).

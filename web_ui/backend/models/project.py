@@ -1,13 +1,18 @@
 """
 Pydantic models for project data
 """
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from typing import Optional, Dict, List, Any
 from datetime import datetime
+
+from core.story_stages import (MASTER_SCRIPT_DIRECTOR_KEY, MASTER_SCRIPT_HASH_KEY,
+                               SCENE_DIRECTOR_KEY, normalize_director_keys,
+                               scenes_are_stale)
 
 
 class ProjectStep(BaseModel):
     """Progress steps for project"""
+    script: bool = False
     story: bool = False
     scene_graph: bool = False
     shots: bool = False
@@ -32,9 +37,12 @@ class ProjectMetadata(BaseModel):
     started_at: str
     completed: bool = False
     completed_at: Optional[str] = None
+    scene_director: Optional[str] = Field(default=None, description="Scene director id (director type 'scenes')")
+    master_script_director: Optional[str] = Field(default=None, description="Explicit master script director id; None resolves from the scene director's family")
+    master_script_hash: Optional[str] = Field(default=None, description="Hash of the master script the scenes were last saved against")
     steps: ProjectStep = Field(default_factory=ProjectStep)
     stats: ProjectStats = Field(default_factory=ProjectStats)
-    errors: Dict[str, str] = Field(default_factory=dict, description="Last failure per pipeline step (e.g. errors['story'])")
+    errors: Dict[str, str] = Field(default_factory=dict, description="Last failure per pipeline step (e.g. errors['story'], errors['script'])")
     aspect_ratio: str = "16:9"
     r2v_mode: Optional[str] = Field(default=None, description="Prompt mode for r2v projects: 'standard' (base MiniMax H3 full-reference format) or 'singularity' (enhanced format). Absent = standard.")
 
@@ -43,8 +51,9 @@ class ProjectMetadata(BaseModel):
     }
 
 
+# Legacy pre-rename keys that are NOT director-role renames (story_director /
+# story_agent are handled by story_stages.normalize_director_keys)
 _LEGACY_DIRECTOR_KEYS = {
-    'story_agent': 'story_director',
     'shots_agent': 'shots_director',
     'agent_config': 'director_config',
 }
@@ -53,7 +62,8 @@ _LEGACY_DIRECTOR_KEYS = {
 def _normalize_director_keys(meta: dict) -> dict:
     """Copy legacy pre-rename director keys to their new names when the new
     key is absent, so projects created before the rename still expose
-    story_director / shots_director / director_config."""
+    scene_director / shots_director / director_config."""
+    normalize_director_keys(meta)
     for old, new in _LEGACY_DIRECTOR_KEYS.items():
         if new not in meta and old in meta:
             meta[new] = meta[old]
@@ -62,12 +72,12 @@ def _normalize_director_keys(meta: dict) -> dict:
 
 def _infer_project_type(meta: dict) -> int:
     """Project type for list items. Metadata is authoritative (written at
-    creation); older projects may lack it — infer from the story director.
+    creation); older projects may lack it — infer from the scene director.
     story.json's project_type only exists for ThenVsNow/ASMR."""
     pt = meta.get('project_type')
     if pt is not None:
         return pt
-    director = (meta.get('story_director') or meta.get('story_agent') or '').lower()
+    director = (meta.get(SCENE_DIRECTOR_KEY) or '').lower()
     if director.startswith('then_vs_now'):
         return 2
     if director.startswith('asmr'):
@@ -114,6 +124,7 @@ class ProjectDetail(ProjectMetadata):
     """Full project detail with story and shots"""
     story: Optional[Dict[str, Any]] = None
     shots: Optional[List[Dict[str, Any]]] = None
+    scenes_stale: bool = Field(default=False, description="Scenes exist but the master script changed since they were saved")
 
     model_config = {
         "extra": "allow"
@@ -128,7 +139,8 @@ class ProjectDetail(ProjectMetadata):
         return cls(
             **meta,
             story=story,
-            shots=shots
+            shots=shots,
+            scenes_stale=scenes_are_stale(meta, story)
         )
 
 
@@ -139,8 +151,10 @@ class CreateProjectRequest(BaseModel):
     idea: str = Field(..., description="Video idea/prompt", min_length=1)
     project_id: Optional[str] = Field(default=None, description="Optional custom project ID")
     project_type: ProjectType = Field(default=ProjectType.DOCUMENTARY, description="Project Type (1=Documentary, 2=ThenVsNow, 3=Movie, 4=ASMR)")
-    story_director: str = Field(default="default", description="Story generation director")
+    scene_director: str = Field(default="default", description="Scene director id (director type 'scenes')")
+    master_script_director: Optional[str] = Field(default=None, description="Master script director id; omitted resolves from the scene director's family")
     shots_director: str = Field(default="default", description="Shots prompt director")
+    story_director: Optional[str] = Field(default=None, description="DEPRECATED — old name of scene_director")
     prompt_mode: str = Field(default="video", description="Default prompt style for video generation: 'video' (timestamped H3 video_prompt) or 'motion' (motion_prompt)")
     video_generation_type: Optional[str] = Field(default=None, description="Visual input strategy setting (independent of project type): 't2v' (text to video), 'i2v' (image to video, default), 'r2v' (reference to video)")
     r2v_mode: Optional[str] = Field(default=None, description="Prompt mode for r2v projects: 'standard' or 'singularity' (enhanced MiniMax H3 Singularity format)")
@@ -148,6 +162,15 @@ class CreateProjectRequest(BaseModel):
     max_shot_duration: Optional[float] = Field(default=None, description="Max duration of a single shot in seconds (1-15). Leave unset for the planner default (15). Use e.g. 5 for fixed-length Wan 2.2 renders.")
     prompts_file: Optional[str] = Field(default=None, description="Path to a custom prompts file")
     aspect_ratio: str = Field(default="16:9", description="Video aspect ratio (16:9, 9:16, or 21:8)")
+
+    @model_validator(mode='after')
+    def _alias_story_director(self):
+        # The scene director was called story_director before the master
+        # script got its own director type; the old field still works, but
+        # only when scene_director itself was not sent.
+        if self.story_director and "scene_director" not in self.model_fields_set:
+            self.scene_director = self.story_director
+        return self
 
     @field_validator('aspect_ratio')
     @classmethod
@@ -188,11 +211,19 @@ class UpdateProjectRequest(BaseModel):
     """Request to update project metadata"""
     idea: Optional[str] = None
     completed: Optional[bool] = None
-    story_director: Optional[str] = None
+    scene_director: Optional[str] = None
+    master_script_director: Optional[str] = None
     shots_director: Optional[str] = None
+    story_director: Optional[str] = Field(default=None, description="DEPRECATED — old name of scene_director")
     prompt_mode: Optional[str] = Field(default=None, description="Default prompt style: 'video' or 'motion'")
     video_generation_type: Optional[str] = Field(default=None, description="Visual input strategy: 't2v', 'i2v' or 'r2v'")
     r2v_mode: Optional[str] = Field(default=None, description="Prompt mode for r2v projects: 'standard' or 'singularity'")
+
+    @model_validator(mode='after')
+    def _alias_story_director(self):
+        if self.story_director and "scene_director" not in self.model_fields_set:
+            self.scene_director = self.story_director
+        return self
 
     @field_validator('prompt_mode')
     @classmethod

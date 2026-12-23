@@ -5,6 +5,7 @@ from core.llm_engine import get_provider
 from core.director_loader import load_director_prompt
 from core.logger_config import setup_director_logger
 from core.log_decorators import log_director_call
+from core.keep_awake import keep_system_awake
 from core.character_matching import canonicalize_scene_cast, resolve_character_name
 from core.scene_ids import next_scene_id
 from core.dialogue import (SPEECH_FIT_SHARE, character_voice, format_dialogue,
@@ -1482,10 +1483,16 @@ def extract_complete_objects(json_str):
 
 
 @log_director_call
+@keep_system_awake()
 def plan_shots(scene_graph, max_shots=None, shots_director="default", shots_per_scene=None, max_shot_duration=None,
                video_generation_type=None, r2v_mode=None, target_scene_ids=None):
     """
     Plan cinematic shots for WAN 2.2 video generation.
+
+    Batch planning waits on LLM calls for minutes at a time, which looks
+    like idle time to the OS — the keep-awake guard is held for the whole
+    run (validation and repair gaps included), nested with the per-ask()
+    guards from llm_engine.
 
     Args:
         scene_graph: The scene graph JSON (full story dict or list of scenes)

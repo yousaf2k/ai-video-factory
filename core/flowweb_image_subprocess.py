@@ -752,10 +752,25 @@ def _go_to_projects_tab(page, timeout_s: int = 15) -> bool:
     return False
 
 
+def _card_matches_title(text: str, aria: str, target: str) -> bool:
+    """True when a Projects-tab card candidate carries the wanted title.
+
+    The 2026-12 grid renders image-only anchors: inner_text is EMPTY and the
+    title lives in the 'Open project: <title>' aria-label. A candidate with
+    no title text at all must never match — clicking it opened whichever
+    project happened to be the first card and got registered under the new
+    title (three pipeline projects ended up sharing one Flow project)."""
+    haystack = f"{text} {aria}".strip()
+    if not haystack:
+        return False
+    return target in haystack or haystack in target
+
+
 def _open_existing_project_card(page, project_title: str) -> bool:
     """On the Flow home page's Projects tab, find the project card titled
     project_title and click it (requirement: open existing projects by
-    clicking). Cards are a[href*="/project"] anchors with the title text."""
+    clicking). Cards are a[href*="/project"] anchors whose title lives in
+    the text or the 'Open project: …' aria-label."""
     target = _normalize_text(project_title)
     if not target:
         return False
@@ -769,28 +784,37 @@ def _open_existing_project_card(page, project_title: str) -> bool:
     except Exception:
         count = 0
     if not count:
-        # Fallback: case-insensitive has-text scan
-        candidates = page.locator(f':has-text("{project_title}")')
+        # Fallback: whole project-card containers (title rendered as text)
+        candidates = page.locator(f'.project-card:has-text("{project_title}")')
         try:
             count = candidates.count()
         except Exception:
             count = 0
 
-    for i in range(min(count, 15)):
+    for i in range(min(count, 20)):
         try:
             el = candidates.nth(i)
             if not el.is_visible():
                 continue
             text = _normalize_text(el.inner_text() or '')
-            if text and target not in text and text not in target:
+            aria = _normalize_text(el.get_attribute('aria-label') or '')
+            if not _card_matches_title(text, aria, target):
                 continue
             logger.info(f"Found existing Flow project card for '{project_title}'. Clicking...")
+            expected_href = (el.get_attribute('href') or '').split('?')[0]
             el.click()
             time.sleep(5)
             if _wait_for_prompt_box(page, timeout_s=20):
                 if '/project' in page.url:
-                    _registry_set_project_url(project_title, page.url)
-                return True
+                    url = page.url.split('?')[0]
+                    # Register only when the landed project IS the clicked
+                    # card — a mismatch means the grid served something else.
+                    if expected_href and expected_href in url:
+                        _registry_set_project_url(project_title, page.url)
+                        return True
+                    logger.warning(f"Card click for '{project_title}' landed on "
+                                   f"{url} (expected {expected_href}); not registering")
+                    return False
             # Click did not open a project; continue with next candidate
         except Exception as e:
             logger.debug(f"Project card candidate {i} failed: {e}")
@@ -2425,12 +2449,27 @@ def _wait_for_new_image(page, known_srcs: List[dict], prompt: str, timeout_s: in
        snapshot) means Flow refused the generation — abort immediately with a
        clear reason instead of waiting out the full timeout and retrying into
        the same wall (the account was not charged).
-    1. Ready tiles already claimed by a live sibling are skipped.
-    2. Ours = label word-matches our prompt (or its English hints) at >= 0.5,
-       stable across two consecutive polls — then atomically claimed. Losing
-       the claim race means the tile was a sibling's; keep waiting.
-    3. No prompt match but we are the workspace's only active worker: the
-       single new ready tile must be ours, generic label or not.
+    1. QUEUED PHASE: while OUR queued/progress tile (full-prompt label) is
+       visible, no finished tile can be ours — ours is still generating — so
+       NOTHING is adopted, however well a finished tile's label matches.
+       Parallel prompts of the same scene/character share enough distinctive
+       words to fake a match, and a sibling finishing first used to be
+       downloaded into our slot. Tiles that finish during this phase are
+       remembered as known-sibling completions.
+    2. Ready tiles already claimed by a live sibling are skipped.
+    3. RENDERING PHASE (our queued tile vanished): ours = label word-matches
+       our prompt (or its English hints) at >= 0.5 with at least one
+       non-boilerplate word, stable across two consecutive polls — then
+       atomically claimed. Losing the claim race means the tile was a
+       sibling's; keep waiting.
+    4. Placeholder transition: with no sibling completion seen while we were
+       queued, the single new ready tile after our placeholder vanished is
+       ours even with a generic label. Any sibling completion during the
+       queued phase disables this shortcut — that fresh tile could be the
+       sibling's.
+    5. No prompt match but we are the workspace's only active worker: the
+       single new ready tile must be ours, generic label or not (only when no
+       sibling completion was seen while we were queued).
 
     A busy tile (progress %, 'Queued', shimmer) whose label matches our
     prompt keeps the wait alive past FLOWWEB_TIMEOUT — rolling up to
@@ -2440,9 +2479,10 @@ def _wait_for_new_image(page, known_srcs: List[dict], prompt: str, timeout_s: in
     happened to finish first.
 
     Timeout: a tile is saved only when it is the single unclaimed ready tile
-    (or no sibling worker is active at all); with several unclaimed candidates
-    we return None so the caller retries, rather than risk saving the wrong
-    image."""
+    (or no sibling worker is active at all, and never when a sibling
+    completion was seen while we were queued); with several unclaimed
+    candidates we return None so the caller retries, rather than risk saving
+    the wrong image."""
     extend = max(0, int(getattr(config, 'FLOWWEB_BUSY_WAIT_EXTEND', 240)))
     logger.info(f"Waiting up to {timeout_s}s (+{extend}s while our tile is still "
                 f"generating) for Flow to render the image...")
@@ -2454,6 +2494,8 @@ def _wait_for_new_image(page, known_srcs: List[dict], prompt: str, timeout_s: in
     ready_first_seen = {}          # tile src prefix -> wall clock first seen
     prev_own_placeholder = False   # our full-prompt queued tile was visible
     placeholder_gone_at = None     # when it started rendering (vanished)
+    completions_while_queued = set()   # finished tiles seen while OURS was queued
+    queued_logged = False
 
     def _poll():
         try:
@@ -2481,10 +2523,21 @@ def _wait_for_new_image(page, known_srcs: List[dict], prompt: str, timeout_s: in
             if sp and sp not in ready_first_seen:
                 ready_first_seen[sp] = now
         # Our queued tile carries the FULL prompt as its label (score ~1.0 for
-        # us, ~0.8 for a sibling's). When it vanishes, our generation just
-        # started rendering its final tile.
-        own_placeholder = any((not b.get('src')) and _score_candidate(b, prompt) >= 0.95
-                              for b in busy)
+        # us, ~0.8 for a sibling's). While it is visible, OUR image cannot be
+        # finished yet — every ready tile belongs to a sibling (parallel
+        # prompts of the same scene share enough words to fake a prompt match),
+        # so nothing is adopted this phase and each finished tile is recorded
+        # as a known-sibling completion.
+        own_placeholder = any(_match_score(b) >= 0.95 for b in busy)
+        if own_placeholder:
+            for c in ready:
+                sp = (c.get('src') or '').split('?')[0]
+                if sp:
+                    completions_while_queued.add(sp)
+            if ready and not queued_logged:
+                queued_logged = True
+                logger.debug(f"Our tile is still queued/generating; ignoring "
+                             f"{len(ready)} finished tile(s) until ours completes")
         if prev_own_placeholder and not own_placeholder and placeholder_gone_at is None:
             placeholder_gone_at = now
             logger.debug("Our queued tile started rendering (full-prompt placeholder "
@@ -2500,11 +2553,14 @@ def _wait_for_new_image(page, known_srcs: List[dict], prompt: str, timeout_s: in
                 f"cheaper model (e.g. Nano Banana 2.1), wait for the quota to "
                 f"reset, or upgrade the plan.")
             return {'failed': True, 'label': 'usage limit reached', 'src': '', 'w': 0, 'h': 0}
-        chosen = _pick_own_candidate(ready, prompt, hints)
+        chosen = None
         reason = 'prompt-match'
-        if not chosen and len(ready) == 1 and not _other_workers_active(workspace_key):
-            chosen = ready[0]  # sole generation in this workspace: it must be ours
-            reason = 'sole-candidate'
+        if not own_placeholder:
+            chosen = _pick_own_candidate(ready, prompt, hints)
+            if (not chosen and len(ready) == 1 and not completions_while_queued
+                    and not _other_workers_active(workspace_key)):
+                chosen = ready[0]  # sole generation in this workspace: it must be ours
+                reason = 'sole-candidate'
         if chosen:
             if chosen.get('src') == stable_src:
                 stable_count += 1
@@ -2529,14 +2585,16 @@ def _wait_for_new_image(page, known_srcs: List[dict], prompt: str, timeout_s: in
                 stable_src, stable_count = None, 0
         else:
             stable_src, stable_count = None, 0
-            if ready:
+            if ready and not own_placeholder:
                 logger.debug(f"{len(ready)} new ready tile(s) but none matches our prompt yet")
         # Placeholder-transition attribution: with parallel sheets Flow often
         # summarizes every tile generically ('Character reference sheet
         # creation'), which no prompt can claim. Our own queued tile carried
         # the full prompt, so when it disappeared and exactly ONE new tile
-        # appeared, that tile is ours.
+        # appeared, that tile is ours. Disabled when any sibling tile finished
+        # while we were queued — that single fresh tile could be the sibling's.
         if (not chosen and placeholder_gone_at is not None
+                and not completions_while_queued
                 and now - placeholder_gone_at <= 10):
             fresh = [c for c in ready
                      if ready_first_seen.get((c.get('src') or '').split('?')[0], 0)
@@ -2580,11 +2638,13 @@ def _wait_for_new_image(page, known_srcs: List[dict], prompt: str, timeout_s: in
     # images when a queued generation outlasted the timeout. Now the newest
     # candidate is only saved when it is unambiguous; otherwise this run
     # fails (upstream retries) and leaves the sibling's image alone.
-    ready, _, _ = _poll()
-    if ready:
-        chosen = _pick_own_candidate(ready, prompt, hints) or (
-            ready[0] if (len(ready) == 1 or not _other_workers_active(workspace_key))
-            else None)
+    ready, busy, _ = _poll()
+    own_still_queued = any(_match_score(b) >= 0.95 for b in busy)
+    if ready and not own_still_queued:
+        chosen = _pick_own_candidate(ready, prompt, hints)
+        if not chosen and not completions_while_queued:
+            if len(ready) == 1 or not _other_workers_active(workspace_key):
+                chosen = ready[0]
         if chosen and _try_claim_tile((chosen.get('src') or '').split('?')[0],
                                       output_path, workspace_key):
             logger.warning(f"Timed out waiting for a prompt-matching tile; "

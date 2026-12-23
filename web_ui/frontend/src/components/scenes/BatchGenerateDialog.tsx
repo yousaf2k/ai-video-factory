@@ -19,6 +19,7 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { sceneDisplayNumber } from '@/lib/sceneIds';
+import { TEMPLATE_FIELD_RE, normalizeFieldBody } from '@/lib/templateFields';
 import { GenerationDialog, type GenerationConfig } from '@/components/shots/GenerationDialog';
 import { api } from '@/services/api';
 import { useConfig } from '@/hooks/useDirectors';
@@ -28,12 +29,14 @@ import { useStepsField, useWorkflowSteps } from '@/hooks/useWorkflowSteps';
 import { Story } from '@/types';
 import { ProjectType } from '@/types';
 import { toast } from 'sonner';
+import { useGenPref } from '@/lib/generationPrefs';
 import {
   UserCircle,
   Package,
   Image as ImageIcon,
   Music2,
   Volume2,
+  MessagesSquare,
   Loader2,
   ListChecks,
 } from 'lucide-react';
@@ -53,14 +56,20 @@ interface BatchGenerateDialogProps {
   isR2V?: boolean;
 }
 
-type CatKey = 'characters' | 'props' | 'backgrounds' | 'music' | 'narration';
-type OptionKind = 'image' | 'music' | 'voice';
+type CatKey = 'characters' | 'props' | 'backgrounds' | 'music' | 'narration' | 'dialogue';
+type OptionKind = 'image' | 'music' | 'voice' | 'dialogue';
 
 interface VoiceConfig {
   method: string;
   workflow: string;
-  voice: string;
+  /** undefined for comfyui — Drama3 narration uses the Narrator's encoded voice */
+  voice?: string;
   seed?: number;
+}
+
+interface DialogueConfig {
+  method: string;
+  outputMode: string;
 }
 
 export default function BatchGenerateDialog({
@@ -98,20 +107,26 @@ export default function BatchGenerateDialog({
   });
   const styleOptions = useMemo(() => {
     const body = stylesTemplate?.content || '';
-    const m = body.match(/\{Style:([^{}\n]+?)\}/);
-    // Options are "Name:Value" pairs — the name renders in the dropdown, the
-    // value fills the prompt. Plain options are their own value.
-    return m
-      ? m[1]
-          .split('|')
-          .map((o) => o.trim())
-          .filter(Boolean)
-          .map((opt) => {
-            const c = opt.indexOf(':');
-            if (c === -1) return { value: opt, label: opt };
-            return { label: opt.slice(0, c).trim(), value: opt.slice(c + 1).trim() };
-          })
-      : [];
+    // Tokens may span multiple lines (option lists read better on their own
+    // lines); normalizeFieldBody folds that whitespace like the backend parser.
+    for (const match of body.matchAll(TEMPLATE_FIELD_RE)) {
+      const normalized = normalizeFieldBody(match[1]);
+      const colon = normalized.indexOf(':');
+      if (colon === -1 || normalized.slice(0, colon).trim() !== 'Style') continue;
+      // Options are "Name:Value" pairs — the name renders in the dropdown, the
+      // value fills the prompt. Plain options are their own value.
+      return normalized
+        .slice(colon + 1)
+        .split('|')
+        .map((o) => o.trim())
+        .filter(Boolean)
+        .map((opt) => {
+          const c = opt.indexOf(':');
+          if (c === -1) return { value: opt, label: opt };
+          return { label: opt.slice(0, c).trim(), value: opt.slice(c + 1).trim() };
+        });
+    }
+    return [];
   }, [stylesTemplate]);
   const [styleChoice, setStyleChoice] = useState('none');
   // "None" with a selected template strips the {Style} placeholder entirely
@@ -154,8 +169,11 @@ export default function BatchGenerateDialog({
     const narrationTargets = scenes
       .map((s, idx) => ({ index: idx, eligible: !!(s.narration || '').trim() }))
       .filter((t) => t.eligible);
+    const dialogueTargets = scenes
+      .map((s, idx) => ({ index: idx, eligible: (s.dialogue ?? []).some((d) => (d.line || '').trim()) }))
+      .filter((t) => t.eligible);
 
-    return { characterTargets, propTargets, backgroundTargets, musicTargets, narrationTargets };
+    return { characterTargets, propTargets, backgroundTargets, musicTargets, narrationTargets, dialogueTargets };
   }, [story, isTvN]);
 
   const categories: { key: CatKey; label: string; description: string; count: number; icon: typeof UserCircle }[] = [
@@ -196,6 +214,13 @@ export default function BatchGenerateDialog({
       count: targets.narrationTargets.length,
       icon: Volume2,
     },
+    {
+      key: 'dialogue',
+      label: 'Dialogue Audio',
+      description: 'Spoken dialogue for scenes that have dialogue lines',
+      count: targets.dialogueTargets.length,
+      icon: MessagesSquare,
+    },
   ];
 
   const [selected, setSelected] = useState<Record<CatKey, boolean>>({
@@ -204,6 +229,7 @@ export default function BatchGenerateDialog({
     backgrounds: true,
     music: true,
     narration: true,
+    dialogue: true,
   });
   const anySelected = categories.some((c) => c.count > 0 && selected[c.key]);
 
@@ -212,7 +238,7 @@ export default function BatchGenerateDialog({
   const [optionQueue, setOptionQueue] = useState<OptionKind[]>([]);
   // Accumulated across the sequential option dialogs — a ref so the final
   // execute call sees every config even when the last dialog submits
-  const configsRef = useRef<{ image?: GenerationConfig; music?: GenerationConfig; voice?: VoiceConfig }>({});
+  const configsRef = useRef<{ image?: GenerationConfig; music?: GenerationConfig; voice?: VoiceConfig; dialogue?: DialogueConfig }>({});
   const [executing, setExecuting] = useState(false);
 
   const activeOption = optionQueue[0] ?? null;
@@ -227,6 +253,7 @@ export default function BatchGenerateDialog({
     if (imageSelected) queue.push('image');
     if (selected.music && targets.musicTargets.length > 0) queue.push('music');
     if (selected.narration && targets.narrationTargets.length > 0) queue.push('voice');
+    if (selected.dialogue && targets.dialogueTargets.length > 0) queue.push('dialogue');
     if (queue.length === 0) return;
     // A queue of one goes straight to execution after its dialog closes
     setOptionQueue(queue);
@@ -241,10 +268,11 @@ export default function BatchGenerateDialog({
     }
   };
 
-  const handleExecute = async (configs: { image?: GenerationConfig; music?: GenerationConfig; voice?: VoiceConfig }) => {
+  const handleExecute = async (configs: { image?: GenerationConfig; music?: GenerationConfig; voice?: VoiceConfig; dialogue?: DialogueConfig }) => {
     const imageCfg = configs.image;
     const musicCfg = configs.music;
     const voiceCfg = configs.voice;
+    const dialogueCfg = configs.dialogue;
     setExecuting(true);
     const parts: string[] = [];
     const failures: string[] = [];
@@ -349,6 +377,24 @@ export default function BatchGenerateDialog({
         parts.push(`${targets.narrationTargets.length} narration${targets.narrationTargets.length > 1 ? 's' : ''}`);
       } catch {
         failures.push('narration batch');
+      }
+    }
+
+    // Dialogue audio (single batch call — backend defaults: Drama3 with
+    // character voice references, or per-speaker TTS voices)
+    if (selected.dialogue && targets.dialogueTargets.length > 0 && dialogueCfg) {
+      try {
+        await api.batchGenerateDialogue(
+          projectId,
+          targets.dialogueTargets.map((t) => t.index),
+          {
+            tts_method: dialogueCfg.method,
+            output_mode: dialogueCfg.outputMode,
+          }
+        );
+        parts.push(`${targets.dialogueTargets.length} dialogue${targets.dialogueTargets.length > 1 ? 's' : ''}`);
+      } catch {
+        failures.push('dialogue batch');
       }
     }
 
@@ -511,9 +557,97 @@ export default function BatchGenerateDialog({
           executing={executing}
           isLast={optionQueue.length === 1}
           onSubmit={(cfg) => handleOptionDone('voice', cfg)}
+          projectKey={projectId}
+        />
+      )}
+      {activeOption === 'dialogue' && (
+        <DialogueOptionsDialog
+          open
+          onClose={resetAndClose}
+          executing={executing}
+          isLast={optionQueue.length === 1}
+          onSubmit={(cfg) => handleOptionDone('dialogue', cfg)}
+          projectKey={projectId}
         />
       )}
     </>
+  );
+}
+
+// =====================================================================
+// Dialogue options — backend defaults apply unless overridden here
+// =====================================================================
+
+function DialogueOptionsDialog({
+  open,
+  onClose,
+  executing,
+  onSubmit,
+  isLast,
+  projectKey,
+}: {
+  open: boolean;
+  onClose: () => void;
+  executing: boolean;
+  /** Parent queues execution when the last option dialog submits */
+  onSubmit: (cfg: DialogueConfig) => void;
+  isLast: boolean;
+  /** Project id for the shared per-project/last-used settings */
+  projectKey?: string;
+}) {
+  // Shares the per-scene dialogue dialog's persisted fields (SceneCard)
+  const [method, setMethod] = useGenPref('dialogue_method', projectKey, 'comfyui');
+  const [outputMode, setOutputMode] = useGenPref('dialogue_output', projectKey, 'combined');
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>Batch Dialogue Audio Options</DialogTitle>
+        </DialogHeader>
+        <div className="space-y-4 py-2">
+          <div className="space-y-1.5">
+            <label className="block text-xs font-medium text-muted-foreground">Method</label>
+            <Select value={method} onValueChange={setMethod}>
+              <SelectTrigger className="w-full h-8 text-sm">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="comfyui">Drama3 (ComfyUI, voice references)</SelectItem>
+                <SelectItem value="local">Local TTS (Edge)</SelectItem>
+                <SelectItem value="elevenlabs">ElevenLabs API</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="block text-xs font-medium text-muted-foreground">Output</label>
+            <Select value={outputMode} onValueChange={setOutputMode}>
+              <SelectTrigger className="w-full h-8 text-sm">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="combined">Combined scene file</SelectItem>
+                <SelectItem value="per_line">Per line + stitched scene file</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          {method !== 'comfyui' && (
+            <p className="text-xs text-muted-foreground">
+              Speaker voices follow each character's TTS Voice setting (Characters panel), falling back to the project default voice.
+            </p>
+          )}
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>Cancel</Button>
+          <Button onClick={() => onSubmit({ method, outputMode })} disabled={executing}>
+            {executing && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
+            {isLast ? 'Generate' : 'Next'}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -527,6 +661,7 @@ function VoiceOptionsDialog({
   executing,
   onSubmit,
   isLast,
+  projectKey,
 }: {
   open: boolean;
   onClose: () => void;
@@ -534,10 +669,13 @@ function VoiceOptionsDialog({
   /** Parent queues execution when the last option dialog submits */
   onSubmit: (cfg: VoiceConfig) => void;
   isLast: boolean;
+  /** Project id for the shared per-project/last-used settings */
+  projectKey?: string;
 }) {
-  const [method, setMethod] = useState('local');
-  const [workflow, setWorkflow] = useState('default');
-  const [voice, setVoice] = useState('en-US-AriaNeural');
+  // Shares the per-scene narration dialog's persisted fields (SceneCard)
+  const [method, setMethod] = useGenPref('narration_method', projectKey, 'local');
+  const [workflow, setWorkflow] = useGenPref('narration_workflow', projectKey, 'default');
+  const [voice, setVoice] = useGenPref('narration_voice', projectKey, 'en-US-AriaNeural');
   // Empty seed = auto (each scene rolls its own sticky seed server-side)
   const [seed, setSeed] = useState<number | ''>('');
   const { data: globalConfig } = useConfig();
@@ -561,10 +699,10 @@ function VoiceOptionsDialog({
           <DialogTitle>Batch Voice Options</DialogTitle>
         </DialogHeader>
         <div className="space-y-4 py-2">
-          <div className="grid grid-cols-4 items-center gap-3">
-            <label className="text-right text-sm">Method</label>
-            <Select value={method} onValueChange={(v) => { setMethod(v); setVoice(v === 'local' ? 'en-US-AriaNeural' : v === 'elevenlabs' ? 'premade/adam' : 'default_female.wav'); }}>
-              <SelectTrigger className="col-span-3">
+          <div className="space-y-1.5">
+            <label className="block text-xs font-medium text-muted-foreground">Method</label>
+            <Select value={method} onValueChange={(v) => { setMethod(v); setVoice(v === 'local' ? 'en-US-AriaNeural' : v === 'elevenlabs' ? 'premade/adam' : 'en-US-AriaNeural'); }}>
+              <SelectTrigger className="w-full h-8 text-sm">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -576,11 +714,11 @@ function VoiceOptionsDialog({
           </div>
 
           {method === 'comfyui' && (
-            <div className="grid grid-cols-4 items-start gap-3">
-              <label className="text-right text-sm pt-1">Workflow</label>
-              <div className="col-span-3 space-y-3">
+            <div className="space-y-3">
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-muted-foreground">Workflow</label>
                 <Select value={workflow} onValueChange={setWorkflow}>
-                  <SelectTrigger>
+                  <SelectTrigger className="w-full h-8 text-sm">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -591,58 +729,59 @@ function VoiceOptionsDialog({
                     ))}
                   </SelectContent>
                 </Select>
-                {ttsSteps.hasSteps && (
-                  <StepsInput
-                    label=""
-                    value={ttsSteps.value}
-                    onChange={ttsSteps.setSteps}
-                    defaultValue={ttsSteps.defaultSteps}
-                    hint="Saved for this workflow; the arrow button restores the workflow default."
-                  />
-                )}
-                <SeedInput
-                  label=""
-                  value={seed}
-                  onChange={setSeed}
-                  hint="Random per scene on first generation, then reused. Empty = auto."
-                />
               </div>
+              {ttsSteps.hasSteps && (
+                <StepsInput
+                  label="Steps"
+                  value={ttsSteps.value}
+                  onChange={ttsSteps.setSteps}
+                  defaultValue={ttsSteps.defaultSteps}
+                  hint="Saved for this workflow; the arrow button restores the workflow default."
+                />
+              )}
+              <SeedInput
+                label="Seed"
+                value={seed}
+                onChange={setSeed}
+                hint="Random per scene on first generation, then reused. Empty = auto."
+              />
             </div>
           )}
 
-          <div className="grid grid-cols-4 items-center gap-3">
-            <label className="text-right text-sm">Voice</label>
-            <Select value={voice} onValueChange={setVoice}>
-              <SelectTrigger className="col-span-3">
-                <SelectValue placeholder="Select Voice" />
-              </SelectTrigger>
-              <SelectContent>
-                {method === 'local' ? (
-                  <>
-                    <SelectItem value="en-US-AriaNeural">Aria (Female)</SelectItem>
-                    <SelectItem value="en-US-GuyNeural">Guy (Male)</SelectItem>
-                    <SelectItem value="en-GB-SoniaNeural">Sonia (UK Female)</SelectItem>
-                    <SelectItem value="en-GB-RyanNeural">Ryan (UK Male)</SelectItem>
-                    <SelectItem value="ur-PK-UzmaNeural">Uzma (Urdu Female)</SelectItem>
-                    <SelectItem value="ur-PK-AsadNeural">Asad (Urdu Male)</SelectItem>
-                    <SelectItem value="ur-IN-GulNeural">Gul (Urdu India Female)</SelectItem>
-                    <SelectItem value="ur-IN-SalmanNeural">Salman (Urdu India Male)</SelectItem>
-                  </>
-                ) : method === 'elevenlabs' ? (
-                  <>
-                    <SelectItem value="premade/adam">Adam (Deep Engine)</SelectItem>
-                    <SelectItem value="premade/antoni">Antoni (Soothing)</SelectItem>
-                    <SelectItem value="premade/bella">Bella (Soft)</SelectItem>
-                  </>
-                ) : (
-                  <>
-                    <SelectItem value="default_female.wav">Default Female</SelectItem>
-                    <SelectItem value="default_male.wav">Default Male</SelectItem>
-                  </>
-                )}
-              </SelectContent>
-            </Select>
-          </div>
+          {method !== 'comfyui' ? (
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-muted-foreground">Voice</label>
+              <Select value={voice} onValueChange={setVoice}>
+                <SelectTrigger className="w-full h-8 text-sm">
+                  <SelectValue placeholder="Select Voice" />
+                </SelectTrigger>
+                <SelectContent>
+                  {method === 'local' ? (
+                    <>
+                      <SelectItem value="en-US-AriaNeural">Aria (Female)</SelectItem>
+                      <SelectItem value="en-US-GuyNeural">Guy (Male)</SelectItem>
+                      <SelectItem value="en-GB-SoniaNeural">Sonia (UK Female)</SelectItem>
+                      <SelectItem value="en-GB-RyanNeural">Ryan (UK Male)</SelectItem>
+                      <SelectItem value="ur-PK-UzmaNeural">Uzma (Urdu Female)</SelectItem>
+                      <SelectItem value="ur-PK-AsadNeural">Asad (Urdu Male)</SelectItem>
+                      <SelectItem value="ur-IN-GulNeural">Gul (Urdu India Female)</SelectItem>
+                      <SelectItem value="ur-IN-SalmanNeural">Salman (Urdu India Male)</SelectItem>
+                    </>
+                  ) : (
+                    <>
+                      <SelectItem value="premade/adam">Adam (Deep Engine)</SelectItem>
+                      <SelectItem value="premade/antoni">Antoni (Soothing)</SelectItem>
+                      <SelectItem value="premade/bella">Bella (Soft)</SelectItem>
+                    </>
+                  )}
+                </SelectContent>
+              </Select>
+            </div>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              Speaks with the Narrator character's encoded Drama3 voice when it has one (Characters panel → Voice) — otherwise the seed picks the voice per scene.
+            </p>
+          )}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Cancel</Button>
@@ -650,7 +789,9 @@ function VoiceOptionsDialog({
             onClick={async () => {
               // Persist pending Steps edits before the backend picks the workflow up
               await ttsSteps.flush();
-              onSubmit({ method, workflow, voice, seed: method === 'comfyui' && seed !== '' ? seed : undefined });
+              // A voice name cannot affect Drama3 — comfyui narration always
+              // speaks with the Narrator character's encoded voice (when set)
+              onSubmit({ method, workflow, voice: method === 'comfyui' ? undefined : voice, seed: method === 'comfyui' && seed !== '' ? seed : undefined });
             }}
             disabled={executing}
           >

@@ -103,88 +103,88 @@ def _make_loader(tmp_path, files: dict) -> DirectorLoader:
 
 def test_include_resolved_from_subdirectory(tmp_path):
     loader = _make_loader(tmp_path, {
-        "story/_parts/shared.md": "SHARED",
-        "story/main.md": "A {{include:_parts/shared}} B",
+        "scenes/_parts/shared.md": "SHARED",
+        "scenes/main.md": "A {{include:_parts/shared}} B",
     })
-    assert loader.load_prompt("story", "main") == "A SHARED B"
+    assert loader.load_prompt("scenes", "main") == "A SHARED B"
 
 
 def test_circular_include_detected(tmp_path):
     loader = _make_loader(tmp_path, {
-        "story/a.md": "A {{include:b}}",
-        "story/b.md": "B {{include:a}}",
+        "scenes/a.md": "A {{include:b}}",
+        "scenes/b.md": "B {{include:a}}",
     })
-    prompt = loader.load_prompt("story", "a")
+    prompt = loader.load_prompt("scenes", "a")
     assert "A B" in prompt
     assert "<!-- Circular dependency detected: a -->" in prompt
 
 
 def test_missing_include_emits_marker(tmp_path):
     loader = _make_loader(tmp_path, {
-        "story/main.md": "X {{include:does_not_exist}} Y",
+        "scenes/main.md": "X {{include:does_not_exist}} Y",
     })
-    prompt = loader.load_prompt("story", "main")
+    prompt = loader.load_prompt("scenes", "main")
     assert prompt == "X <!-- Include not found: does_not_exist --> Y"
 
 
 def test_composite_director_name_joins_prompts(tmp_path):
     loader = _make_loader(tmp_path, {
-        "story/a.md": "PROMPT A",
-        "story/b.md": "PROMPT B",
+        "scenes/a.md": "PROMPT A",
+        "scenes/b.md": "PROMPT B",
     })
-    assert loader.load_prompt("story", "a,b") == "PROMPT A\n\nPROMPT B"
+    assert loader.load_prompt("scenes", "a,b") == "PROMPT A\n\nPROMPT B"
 
 
 def test_format_prompt_replaces_all_occurrences(tmp_path):
     loader = _make_loader(tmp_path, {
-        "story/main.md": "Hello {USER_INPUT} and {USER_INPUT} again",
+        "scenes/main.md": "Hello {USER_INPUT} and {USER_INPUT} again",
     })
-    result = loader.format_prompt("story", "WORLD", "main")
+    result = loader.format_prompt("scenes", "WORLD", "main")
     assert result == "Hello WORLD and WORLD again"
 
 
 def test_path_traversal_rejected(tmp_path):
     loader = _make_loader(tmp_path, {
-        "story/main.md": "PROMPT",
+        "scenes/main.md": "PROMPT",
         "secret.md": "SECRET",
     })
     with pytest.raises(ValueError):
-        loader.load_prompt_raw("story", "../secret")
+        loader.load_prompt_raw("scenes", "../secret")
     with pytest.raises(ValueError):
-        loader.save_prompt("story", "../../secret", "data")
+        loader.save_prompt("scenes", "../../secret", "data")
 
 
 def test_create_prompt_creates_nested_file(tmp_path):
-    loader = _make_loader(tmp_path, {"story/main.md": "PROMPT"})
-    path = loader.create_prompt("story", "mycat/my_director", "Hello {USER_INPUT}\n")
+    loader = _make_loader(tmp_path, {"scenes/main.md": "PROMPT"})
+    path = loader.create_prompt("scenes", "mycat/my_director", "Hello {USER_INPUT}\n")
     assert Path(path).read_text(encoding="utf-8") == "Hello {USER_INPUT}\n"
-    assert "mycat/my_director" in loader.list_directors("story")
+    assert "mycat/my_director" in loader.list_directors("scenes")
 
 
 def test_create_prompt_refuses_existing(tmp_path):
-    loader = _make_loader(tmp_path, {"story/main.md": "PROMPT"})
+    loader = _make_loader(tmp_path, {"scenes/main.md": "PROMPT"})
     with pytest.raises(FileExistsError):
-        loader.create_prompt("story", "main", "OVERWRITE")
-    assert loader.load_prompt_raw("story", "main") == "PROMPT"
+        loader.create_prompt("scenes", "main", "OVERWRITE")
+    assert loader.load_prompt_raw("scenes", "main") == "PROMPT"
 
 
 def test_create_prompt_rejects_base_file_names(tmp_path):
     """Leading underscore/dot marks base/component files — not runnable directors."""
     loader = _make_loader(tmp_path, {})
     with pytest.raises(ValueError):
-        loader.create_prompt("story", "_internal", "PROMPT")
+        loader.create_prompt("scenes", "_internal", "PROMPT")
     with pytest.raises(ValueError):
-        loader.create_prompt("story", "cat/.hidden", "PROMPT")
+        loader.create_prompt("scenes", "cat/.hidden", "PROMPT")
     with pytest.raises(ValueError):
-        loader.create_prompt("story", "", "PROMPT")
+        loader.create_prompt("scenes", "", "PROMPT")
 
 
 def test_create_prompt_rejects_traversal(tmp_path):
-    loader = _make_loader(tmp_path, {"story/main.md": "PROMPT"})
+    loader = _make_loader(tmp_path, {"scenes/main.md": "PROMPT"})
     with pytest.raises(ValueError):
-        loader.create_prompt("story", "../evil", "PROMPT")
+        loader.create_prompt("scenes", "../evil", "PROMPT")
     with pytest.raises(ValueError):
-        loader.create_prompt("story", "cat/../../evil", "PROMPT")
+        loader.create_prompt("scenes", "cat/../../evil", "PROMPT")
     assert not (tmp_path / "evil.md").exists()
 
 
@@ -196,7 +196,7 @@ def test_create_prompt_rejects_unknown_type(tmp_path):
 
 def test_load_prompt_segments_structure(loader):
     """Preview segments split text/includes and resolve nested children."""
-    data = loader.load_prompt_segments("story", "documentary/default")
+    data = loader.load_prompt_segments("scenes", "documentary/default")
     assert data["content"].startswith("# Director:")
     assert "{{include:" not in data["expanded"]  # expanded view has directives resolved
     assert data["segments"][0]["type"] == "text"
@@ -207,7 +207,7 @@ def test_load_prompt_segments_structure(loader):
 
     std = includes["_base/base_standard"]
     assert std["found"] and not std["circular"]
-    assert std["path"] == "story/documentary/_base/base_standard"
+    assert std["path"] == "scenes/documentary/_base/base_standard"
     # nested include inside the base file resolves as a child section
     child_names = [c["name"] for c in std["children"] if c["type"] == "include"]
     assert "_output_format" in child_names
@@ -219,10 +219,10 @@ def test_load_prompt_segments_structure(loader):
 
 def test_load_prompt_segments_reports_missing_and_circular(tmp_path):
     loader = _make_loader(tmp_path, {
-        "story/main.md": "A {{include:ghost}} {{include:loop}}",
-        "story/loop.md": "L {{include:main}}",
+        "scenes/main.md": "A {{include:ghost}} {{include:loop}}",
+        "scenes/loop.md": "L {{include:main}}",
     })
-    data = loader.load_prompt_segments("story", "main")
+    data = loader.load_prompt_segments("scenes", "main")
     includes = {s["name"]: s for s in data["segments"] if s["type"] == "include"}
 
     assert not includes["ghost"]["found"]

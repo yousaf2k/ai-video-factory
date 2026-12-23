@@ -1,0 +1,116 @@
+{
+  "2": {
+    "inputs": {
+      "model_name": "drama3_int8experts_bf16.safetensors",
+      "experts": "in RAM",
+      "expert_cache_gb": 0,
+      "second_gpu": "none",
+      "split_layer": 0,
+      "pin_experts": true
+    },
+    "class_type": "Drama3Loader",
+    "_meta": {
+      "title": "Load Drama 3",
+      "aux_id": "PedroMarinhoDev/ComfyUI-Drama3"
+    }
+  },
+  "3": {
+    "inputs": {
+      "codec_name": "drama3_codec.safetensors"
+    },
+    "class_type": "Drama3CodecLoader",
+    "_meta": {
+      "title": "Load Drama 3 Codec",
+      "aux_id": "PedroMarinhoDev/ComfyUI-Drama3"
+    }
+  },
+  "4": {
+    "inputs": {
+      "text": "This is my voice. I will speak every line written for me, in any mood the scene demands. [calm] Listen closely — this is the voice you will hear throughout the film.",
+      "seed": 313874015266454,
+      "temperature": 1,
+      "top_p": 0.9,
+      "top_k": 0,
+      "max_frames": 0,
+      "split_long_text": true,
+      "speakers": "one take per line",
+      "voice_guidance": 0,
+      "model": [
+        "2",
+        0
+      ]
+    },
+    "class_type": "Drama3Generate",
+    "_meta": {
+      "title": "Drama 3 Generate [voice_test_text]",
+      "aux_id": "PedroMarinhoDev/ComfyUI-Drama3"
+    }
+  },
+  "5": {
+    "inputs": {
+      "shorten_long_pauses": true,
+      "codec": [
+        "3",
+        0
+      ],
+      "codes": [
+        "4",
+        0
+      ]
+    },
+    "class_type": "Drama3Decode",
+    "_meta": {
+      "title": "Drama 3 Decode",
+      "aux_id": "PedroMarinhoDev/ComfyUI-Drama3"
+    }
+  },
+  "6": {
+    "inputs": {
+      "filename_prefix": "audio/drama3_voice_test",
+      "format": "mp3",
+      "format.quality": "V0",
+      "audio": [
+        "5",
+        0
+      ]
+    },
+    "class_type": "SaveAudioAdvanced",
+    "_meta": {
+      "title": "Save Test Clip [audio_out]",
+      "cnr_id": "comfy-core",
+      "ver": "0.47.0"
+    }
+  },
+  "7": {
+    "inputs": {
+      "codec": [
+        "3",
+        0
+      ],
+      "audio": [
+        "5",
+        0
+      ],
+      "transcript": "This is my voice. I will speak every line written for me, in any mood the scene demands. Listen closely — this is the voice you will hear throughout the film."
+    },
+    "class_type": "Drama3EncodeVoice",
+    "_meta": {
+      "title": "Drama 3 Encode Voice [voice_transcript]",
+      "aux_id": "PedroMarinhoDev/ComfyUI-Drama3"
+    }
+  },
+  "8": {
+    "inputs": {
+      "voice": [
+        "7",
+        0
+      ],
+      "name": "voice"
+    },
+    "class_type": "Drama3SaveVoice",
+    "_meta": {
+      "title": "Drama 3 Save Voice [voice_save]",
+      "aux_id": "PedroMarinhoDev/ComfyUI-Drama3"
+    }
+  }
+}

@@ -11,7 +11,7 @@ Browse `input/examples/netflix_style_ideas.md` for inspiration, or write your ow
 
 1. Start the web UI (`python web_ui/start.py`) and click **New Project**
 2. Paste your idea, e.g. "A small town where five people vanished overnight without trace"
-3. Select **netflix_documentary** as the story director
+3. Select **netflix_documentary** as the scene director
 4. Choose your shots director, shot count/duration, resolution, and aspect ratio
 5. Generate the story
 
@@ -103,8 +103,8 @@ Expect cinematic scenes with:
 
 ## 🚀 Quick Start in the Web UI
 
-1. Start the app (`python web_ui/start.py`) and open the **Directors page** to browse all story directors
-2. Create a new project with **netflix_documentary** as the story director
+1. Start the app (`python web_ui/start.py`) and open the **Directors page** to browse all scene directors
+2. Create a new project with **netflix_documentary** as the scene director
 3. Enter an idea, e.g. "A mysterious signal from deep space", and generate
 
 ## ✨ Tips

@@ -33,7 +33,7 @@ export default function ProjectSettingsPage() {
 
   const [formData, setFormData] = useState({
     idea: "",
-    story_director: "default",
+    scene_director: "default",
     shots_director: "default",
     prompt_mode: "video" as "video" | "motion",
   });
@@ -42,7 +42,7 @@ export default function ProjectSettingsPage() {
     if (project) {
       setFormData({
         idea: project.idea || "",
-        story_director: project.story_director || "default",
+        scene_director: project.scene_director || "default",
         shots_director: project.shots_director || "default",
         prompt_mode: project.prompt_mode || "video",
       });
@@ -127,10 +127,10 @@ export default function ProjectSettingsPage() {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div>
               <MultiDirectorSelector
-                availableDirectors={directors?.story || []}
-                selectedValue={formData.story_director}
-                onChange={(val) => setFormData({ ...formData, story_director: val })}
-                label="Default Story Building Blocks"
+                availableDirectors={directors?.scenes || []}
+                selectedValue={formData.scene_director}
+                onChange={(val) => setFormData({ ...formData, scene_director: val })}
+                label="Default Scene Building Blocks"
               />
             </div>
 

@@ -14,6 +14,7 @@ from core.comfy_client import http_session
 from core import llm_call_log
 from core import model_registry
 from core import thinking_formats
+from core.keep_awake import keep_system_awake
 
 # Get logger for provider operations
 logger = logging.getLogger(__name__)
@@ -1524,6 +1525,23 @@ def _resolve_provider_config(provider_key: str, config_module,
     return base_url, api_key, (model or fallback_model)
 
 
+def _keep_awake_provider(provider) -> LLMProvider:
+    """Wrap ask() so the OS cannot sleep mid-generation (streaming included).
+
+    A long LLM call looks like idle time to Windows power management; the
+    hold is refcounted on the shared keep-awake singleton, so parallel batch
+    threads and the surrounding plan_shots guard nest cleanly.
+    """
+    original_ask = provider.ask
+
+    def guarded_ask(*args, **kwargs):
+        with keep_system_awake():
+            return original_ask(*args, **kwargs)
+
+    provider.ask = guarded_ask
+    return provider
+
+
 def get_provider(provider_name: Optional[str] = None, config_module=None) -> LLMProvider:
     """
     Factory function to get LLM provider instance.
@@ -1634,7 +1652,10 @@ def get_provider(provider_name: Optional[str] = None, config_module=None) -> LLM
     # Timeout from the (possibly overridden) config module:
     # {PROVIDER}_TIMEOUT -> LLM_TIMEOUT -> the ctor's value (global config).
     provider.timeout = _resolve_timeout(config, provider_name.upper(), default=provider.timeout)
-    return provider
+
+    # Long generations look like idle time to the OS: wrap every ask() with
+    # the keep-awake guard before handing the provider out.
+    return _keep_awake_provider(provider)
 
 
 if __name__ == "__main__":

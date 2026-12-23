@@ -15,8 +15,8 @@ The YouTube Documentary Director (`youtube_documentary`) creates viral, high-ret
 
 ### 1. Select the Director
 Start the web UI (`python web_ui/start.py`), create a new project, and pick
-**youtube_documentary** from the story director dropdown (it is discovered
-automatically from `directors/story/documentary/`).
+**youtube_documentary** from the scene director dropdown (it is discovered
+automatically from `directors/scenes/documentary/`).
 
 ### 2. Generate Your First YouTube Documentary
 Enter your idea — *"The mystery of the Bermuda Triangle"* — and click
@@ -142,7 +142,7 @@ output/projects/{project_id}/story.json
 
 ### Director Not Found
 Check that the director file exists at
-`directors/story/documentary/youtube_documentary.md` and restart the backend —
+`directors/scenes/documentary/youtube_documentary.md` and restart the backend —
 directors are re-discovered on startup, and the new-project dialog lists them.
 
 ### LLM Connection Error
@@ -184,13 +184,13 @@ curl -X POST http://127.0.0.1:8000/api/projects \
   -H "Content-Type: application/json" \
   -d '{
     "idea": "Your topic",
-    "story_director": "youtube_documentary",
+    "scene_director": "youtube_documentary",
     "project_id": "my_custom_project"
   }'
 ```
 
 ### Combine with Other Directors
-Pick the story director (**youtube_documentary**) and shots director (e.g.
+Pick the scene director (**youtube_documentary**) and shots director (e.g.
 **artistic**) independently in the new-project dialog.
 
 ## What Makes It Different?
@@ -220,7 +220,7 @@ Pick the story director (**youtube_documentary**) and shots director (e.g.
 ## Support
 
 For detailed information, see:
-- `directors/story/documentary/youtube_documentary.md` - Director prompt and guidelines
+- `directors/scenes/documentary/youtube_documentary.md` - Director prompt and guidelines
 
 ## Summary
 

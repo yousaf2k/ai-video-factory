@@ -92,8 +92,8 @@ export function useGenerateVideo(projectId: string) {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({ shotIdOrIndex, force, videoMode, videoWorkflow, videoVariant, appendImagePrompt, generateSoundFX, draftLowResVideo, promptOverride, resolution, geminiMode, soundfxWorkflow, soundfxPrompt, geminiModel, geminiThinking, noMusic, seed }: { shotIdOrIndex: string | number; force?: boolean; videoMode?: string; videoWorkflow?: string; videoVariant?: string; appendImagePrompt?: string; generateSoundFX?: boolean; draftLowResVideo?: boolean; promptOverride?: string; resolution?: string; geminiMode?: string; soundfxWorkflow?: string; soundfxPrompt?: string; geminiModel?: string; geminiThinking?: string; noMusic?: boolean; seed?: number }) =>
-      api.generateShotVideo(projectId, shotIdOrIndex, force, videoMode, videoWorkflow, videoVariant, appendImagePrompt, generateSoundFX, draftLowResVideo, promptOverride, resolution, geminiMode, soundfxWorkflow, soundfxPrompt, geminiModel, geminiThinking, noMusic, seed),
+    mutationFn: ({ shotIdOrIndex, force, videoMode, videoWorkflow, videoVariant, appendImagePrompt, generateSoundFX, draftLowResVideo, promptOverride, resolution, geminiMode, soundfxWorkflow, soundfxPrompt, geminiModel, geminiThinking, noMusic, noDialog, seed, voiceRefMode }: { shotIdOrIndex: string | number; force?: boolean; videoMode?: string; videoWorkflow?: string; videoVariant?: string; appendImagePrompt?: string; generateSoundFX?: boolean; draftLowResVideo?: boolean; promptOverride?: string; resolution?: string; geminiMode?: string; soundfxWorkflow?: string; soundfxPrompt?: string; geminiModel?: string; geminiThinking?: string; noMusic?: boolean; noDialog?: boolean; seed?: number; voiceRefMode?: string }) =>
+      api.generateShotVideo(projectId, shotIdOrIndex, force, videoMode, videoWorkflow, videoVariant, appendImagePrompt, generateSoundFX, draftLowResVideo, promptOverride, resolution, geminiMode, soundfxWorkflow, soundfxPrompt, geminiModel, geminiThinking, noMusic, noDialog, seed, voiceRefMode),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['shots', projectId] });
       queryClient.invalidateQueries({ queryKey: ['project', projectId] });
@@ -216,6 +216,7 @@ export function useBatchGenerate(projectId: string) {
       append_image_prompt?: string;
       generate_soundfx?: boolean;
       no_music?: boolean;
+      no_dialog?: boolean;
       departure_prompt_override?: string;
       then_prompt_override?: string;
       resolution?: string;
@@ -405,6 +406,86 @@ export function useSelectSceneNarration(projectId: string) {
   return useMutation({
     mutationFn: ({ sceneId, narrationPath }: { sceneId: number | string; narrationPath: string }) =>
       api.selectSceneNarration(projectId, sceneId, narrationPath),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['shots', projectId] });
+      queryClient.invalidateQueries({ queryKey: ['project', projectId] });
+    },
+  });
+}
+
+// Dialogue Audio Hooks
+export function useGenerateSceneDialogue(projectId: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ sceneId, config }: {
+      sceneId: number | string;
+      config: {
+        tts_method?: string, tts_workflow?: string,
+        voices?: Record<string, string>,
+        output_mode?: string, speakers_mode?: string,
+        voice_guidance?: number, seed?: number
+      }
+    }) =>
+      api.generateSceneDialogue(projectId, sceneId, config),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['shots', projectId] });
+      queryClient.invalidateQueries({ queryKey: ['project', projectId] });
+    },
+  });
+}
+
+export function useCancelSceneDialogue(projectId: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (sceneId: number | string) => api.cancelSceneDialogue(projectId, sceneId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['shots', projectId] });
+      queryClient.invalidateQueries({ queryKey: ['project', projectId] });
+    },
+  });
+}
+
+export function useDeleteSceneDialogue(projectId: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (sceneId: number | string) => api.deleteSceneDialogue(projectId, sceneId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['shots', projectId] });
+      queryClient.invalidateQueries({ queryKey: ['project', projectId] });
+    },
+  });
+}
+
+export function useBatchGenerateDialogue(projectId: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ sceneIndices, config }: {
+      sceneIndices: (number | string)[];
+      config?: {
+        tts_method?: string, tts_workflow?: string,
+        voices?: Record<string, string>,
+        output_mode?: string, speakers_mode?: string,
+        voice_guidance?: number, seed?: number
+      }
+    }) =>
+      api.batchGenerateDialogue(projectId, sceneIndices, config),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['shots', projectId] });
+      queryClient.invalidateQueries({ queryKey: ['project', projectId] });
+    },
+  });
+}
+
+export function useSelectSceneDialogue(projectId: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ sceneId, dialoguePath }: { sceneId: number | string; dialoguePath: string }) =>
+      api.selectSceneDialogue(projectId, sceneId, dialoguePath),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['shots', projectId] });
       queryClient.invalidateQueries({ queryKey: ['project', projectId] });

@@ -4,6 +4,8 @@
 
 Diagrams for the **story → shot planning** stages — with every LLM call marked. Image, video and narration generation and the Agent Assistant are out of scope.
 
+> **Naming note:** since the three-stage story pipeline, the "scene director" is two director types — S1 runs a **Master Script Director** (`generate_master_script`) and S2 a **Scene Director** (`generate_scenes`); `build_story` composes the two and is still the one-click path. See [Story Stages](../features/STORY_STAGES.md).
+
 The diagrams are Mermaid: GitHub and VS Code's Mermaid preview render them. Line numbers refer to the working tree at the time of writing and drift as the code changes.
 
 **How to read them.** Diagram 3 is the one-page overview. Diagrams 4–7 zoom into one stage each as flow diagrams; diagrams 8 and 9 show the same stages as sequence diagrams. The LLM call IDs (S1–S7, P1–P4) are the same everywhere and are defined in section 1. In the flow diagrams yellow nodes talk to the LLM. In the sequence diagrams a yellow band is an LLM call, and a pink background means the call only happens when the check before it fails.
@@ -14,8 +16,8 @@ There are 11 call sites — 7 in the story engine, 4 in the shot planner.
 
 | ID | Call site | Runs when | Thinking |
 |----|-----------|-----------|----------|
-| S1 | `build_story` — `core/story_engine.py:725` | Always, standard path — Pass 1, the master script | off |
-| S2 | `build_story` — `core/story_engine.py:778` | Always, standard path — Pass 2, break the script into scenes | off |
+| S1 | `generate_master_script` (called by `build_story`) | Always, standard path — stage 1, the master script | off |
+| S2 | `generate_scenes` (called by `build_story`) | Always, standard path — stage 2, break the script into scenes | off |
 | S3 | `parse_story_json_with_retry` — `core/story_engine.py:94` | S2's output is not parseable JSON (one attempt) | off |
 | S4 | `ensure_dialogue_language` — `core/story_engine.py:618` | `movie/*` director, the idea names a non-transliterated dialogue language written in a non-Latin script, and not one line came back in that script (one attempt) | off |
 | S5 | `fit_story_dialogue` — `core/story_engine.py:549` | `movie/*` director with a target length, and the dialogue is too sparse or a scene is over-full (one attempt) | off |
@@ -46,7 +48,7 @@ There are 11 call sites — 7 in the story engine, 4 in the shot planner.
 
 ```mermaid
 flowchart TD
-    IDEA(["Idea · story director · target length (optional)"])
+    IDEA(["Idea · scene director · target length (optional)"])
 
     subgraph ENTRY["Entry points"]
         direction LR
@@ -115,7 +117,7 @@ flowchart TD
     MOK --> P2IN
     MFAIL --> P2IN
     P2IN["scene_idea = the idea +<br/>'MASTER SCRIPT TO BREAK DOWN INTO SCENES'"]
-    P2IN --> DFOUND{"story director<br/>found?"}
+    P2IN --> DFOUND{"scene director<br/>found?"}
     DFOUND -->|yes| DFILL["load_director_prompt('story', scene_idea, …)<br/>includes expanded · fill_story_placeholders()"]
     DFOUND -->|"no — file missing"| DFALL["inline legacy prompt<br/>narrated scene schema"]
 
@@ -300,7 +302,7 @@ sequenceDiagram
     end
     SE->>SE: parse_llm_json()<br/>on failure: master_script = idea<br/>(no repair call)
 
-    SE->>DL: load the story director prompt
+    SE->>DL: load the scene director prompt
     DL-->>SE: prompt, includes expanded
     Note over SE,DL: missing director → inline legacy prompt<br/>input = idea + master script
 

@@ -2,6 +2,10 @@
 Configuration utility functions for AI Film Studio System
 """
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 
 def calculate_max_shots_from_config(default_max_shots=0, target_video_length=None, default_shot_length=5):
     """
@@ -115,6 +119,7 @@ def calculate_video_dimensions(aspect_ratio="16:9", resolution="1280", draft_low
         elif resolution.isdigit():
             res = int(resolution)
         else:
+            logger.warning(f"Unknown resolution '{resolution}', falling back to 1280 (720p)")
             res = 1280 # Fallback
     else:
         res = int(resolution)

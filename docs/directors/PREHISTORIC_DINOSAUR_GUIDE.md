@@ -7,9 +7,9 @@ The Prehistoric Dinosaur directors create IMAX-scale, Netflix-quality prehistori
 
 ## Directors
 
-### Story Director: `prehistoric_dinosaur`
+### Scene Director: `prehistoric_dinosaur`
 
-- **Location**: `directors/story/documentary/prehistoric_dinosaur.md`
+- **Location**: `directors/scenes/documentary/prehistoric_dinosaur.md`
 - **Purpose**: Generates epic prehistoric dinosaur documentary narratives
 - **Style**: IMAX scale, Netflix documentary, educational yet spectacular
 - **Coverage**: Triassic, Jurassic, and Cretaceous periods
@@ -204,7 +204,7 @@ Every image prompt includes:
 
 ## Sample Workflow
 
-1. Create a project with the **prehistoric_dinosaur** story director and the idea
+1. Create a project with the **prehistoric_dinosaur** scene director and the idea
    *"T-Rex family hunting and raising young in Late Cretaceous forest"* (or set
    `STORY_DIRECTOR` / `SHOTS_DIRECTOR` in `config.py` to make it the default)
 2. Click **Generate Story** — the prehistoric_dinosaur shots director plans epic IMAX-scale shots
@@ -288,7 +288,7 @@ Every image prompt includes:
 
 ### Modify Storytelling Style
 
-Edit `directors/story/prehistoric_dinosaur.md`:
+Edit `directors/scenes/prehistoric_dinosaur.md`:
 
 - Adjust narration tone (more scientific vs. more dramatic)
 - Add custom dinosaur species
@@ -379,7 +379,7 @@ Production values matching Netflix dinosaur documentaries:
 
 ## Example Episode Ideas
 
-Create a project with the **prehistoric_dinosaur** story director and one of these ideas:
+Create a project with the **prehistoric_dinosaur** scene director and one of these ideas:
 
 - **Episode 1: The King - T-Rex Documentary**
   *"Life and times of Tyrannosaurus Rex - apex predator of Late Cretaceous, from hatchling to adult"*

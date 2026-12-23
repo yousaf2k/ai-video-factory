@@ -14,6 +14,9 @@ from core.character_matching import (
     canonicalize_name_list,
     resolve_character_name,
 )
+from core.story_stages import (MASTER_SCRIPT_HASH_KEY, SCENE_DIRECTOR_KEY,
+                               MASTER_SCRIPT_DIRECTOR_KEY, master_script_hash,
+                               normalize_director_keys)
 import config
 
 
@@ -1117,14 +1120,19 @@ class ProjectManager:
             return latest['meta']
         return None
 
-    def create_project(self, idea, project_id=None, story_director="default", shots_director="default", total_duration=None, aspect_ratio="16:9", prompt_mode="video", video_generation_type=None, r2v_mode=None, max_shot_duration=None):
+    def create_project(self, idea, project_id=None, scene_director=None, shots_director="default",
+                       master_script_director=None, total_duration=None, aspect_ratio="16:9",
+                       prompt_mode="video", video_generation_type=None, r2v_mode=None,
+                       max_shot_duration=None, story_director=None):
         """Create a new project
 
         Args:
             idea: The video idea/prompt
             project_id: Optional project ID. If not provided, generates timestamp-based ID
-            story_director: Story generation director
+            scene_director: Scene generation director (breaks the master script into scenes)
             shots_director: Shots prompt director
+            master_script_director: Optional master script director (default: resolved
+                from the scene director's family by the story engine)
             total_duration: Target video length in seconds
             aspect_ratio: Video aspect ratio ("16:9" or "9:16")
             prompt_mode: Default prompt style for video generation ("video" or "motion")
@@ -1136,7 +1144,11 @@ class ProjectManager:
                 Anything else (including None) stores as "standard".
             max_shot_duration: Optional cap on a single shot's planned duration in
                 seconds (1-15). None leaves the planner's default range in effect.
+            story_director: DEPRECATED — the old name of scene_director
         """
+        # `story_director` was the scene director's name before the master
+        # script got its own director type; it still works as an alias.
+        scene_director = scene_director or story_director or "default"
         if project_id is None:
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             project_id = f"project_{timestamp}"
@@ -1166,8 +1178,10 @@ class ProjectManager:
             'project_id': project_id,
             'timestamp': timestamp,
             'idea': idea,
-            'story_director': story_director,
+            SCENE_DIRECTOR_KEY: scene_director,
             'shots_director': shots_director,
+            MASTER_SCRIPT_DIRECTOR_KEY: master_script_director,
+            'master_script_hash': None,
             'prompt_mode': prompt_mode,
             'video_generation_type': video_generation_type or 'i2v',
             'r2v_mode': r2v_mode,
@@ -1177,6 +1191,7 @@ class ProjectManager:
             'started_at': datetime.now().isoformat(),
             'completed': False,
             'steps': {
+                'script': False,
                 'story': False,
                 'scene_graph': False,
                 'shots': False,
@@ -1197,32 +1212,159 @@ class ProjectManager:
         return project_id, meta
 
     def load_project(self, project_id):
-        """Load an existing project"""
+        """Load an existing project.
+
+        Old director keys (``story_director``/``story_agent``) are moved to
+        ``scene_director`` in memory, so every reader sees the new spelling;
+        the next metadata save writes it back to disk.
+        """
         logger.debug(f"Loading project: {project_id}")
         meta_path = os.path.join(self.projects_dir, project_id, f"{project_id}_meta.json")
         try:
             with open(meta_path, 'r', encoding='utf-8') as f:
-                return json.load(f)
+                meta = json.load(f)
+            normalize_director_keys(meta)
+            return meta
         except (json.JSONDecodeError, FileNotFoundError, Exception) as e:
             logger.error(f"Failed to load project meta from {meta_path}: {e}")
             return {}
+
+    def migrate_legacy_director_keys(self) -> int:
+        """Move every saved project's old director keys to their new names on disk.
+
+        The read path (``load_project``) already normalizes in memory; this
+        one-shot startup sweep makes the meta files themselves consistent, so
+        nothing has to save the project first. Idempotent — projects already
+        migrated are left untouched. Returns the number of projects updated.
+        """
+        updated = 0
+        if not os.path.isdir(self.projects_dir):
+            return 0
+        for item in sorted(os.listdir(self.projects_dir)):
+            item_path = os.path.join(self.projects_dir, item)
+            if not os.path.isdir(item_path) or "_backup_" in item:
+                continue
+            meta_path = os.path.join(item_path, f"{item}_meta.json")
+            if not os.path.exists(meta_path):
+                continue
+            try:
+                with open(meta_path, 'r', encoding='utf-8') as f:
+                    meta = json.load(f)
+            except (json.JSONDecodeError, OSError) as e:
+                logger.warning(f"Director-key migration skipped {meta_path}: {e}")
+                continue
+            if not isinstance(meta, dict) or not normalize_director_keys(meta):
+                continue
+            try:
+                self._save_meta(item, meta)
+                updated += 1
+                logger.info(f"Director keys migrated for project: {item}")
+            except OSError as e:
+                logger.warning(f"Director-key migration failed for {item}: {e}")
+        if updated:
+            logger.info(f"Director-key migration: {updated} project(s) updated")
+        return updated
 
     def get_project(self, project_id):
         """Get project metadata (alias for load_project)"""
         return self.load_project(project_id)
 
     def save_story(self, project_id, story_json):
-        """Save story output (full replacement, written atomically)"""
+        """Save story output (full replacement, written atomically)
+
+        A story save carries the scenes generated from the master script, so the
+        script text they came from is recorded — ``scenes_are_stale`` compares
+        the recorded hash with the script the project holds today.
+        """
         project_dir = os.path.join(self.projects_dir, project_id)
         story_path = os.path.join(project_dir, "story.json")
+        story = json.loads(story_json) if isinstance(story_json, str) else story_json
 
         logger.debug(f"Saving story to: {story_path}")
-        json_atomic.atomic_write_json(story_path, json.loads(story_json) if isinstance(story_json, str) else story_json, indent=2)
+        json_atomic.atomic_write_json(story_path, story, indent=2)
 
         # Update metadata safely
         def modify_meta(meta):
             meta['steps']['story'] = True
+            if isinstance(story, dict):
+                meta[MASTER_SCRIPT_HASH_KEY] = master_script_hash(story.get('master_script'))
         self.update_meta_safely(project_id, modify_meta)
+
+    def save_master_script(self, project_id, master_data):
+        """Save a generated master script (story stage 1).
+
+        With no scenes yet, the script seeds the story (title, style, cast and
+        an empty scene list). With scenes present, only the script text is
+        replaced — the cast, references and scenes survive, and the recorded
+        hash no longer matches, so ``scenes_are_stale`` flags the scenes until
+        they are generated again.
+
+        Args:
+            project_id: The ID of the project.
+            master_data: Story-engine stage-1 output (at least ``master_script``;
+                ``title``/``style``/``characters`` seed the story, and
+                ``master_script_director`` is recorded on the project).
+        """
+        story_dir = self.get_project_dir(project_id)
+        story_path = os.path.join(story_dir, "story.json")
+
+        with self.lock_project(project_id):
+            existing = None
+            if os.path.exists(story_path):
+                try:
+                    with open(story_path, 'r', encoding='utf-8') as f:
+                        existing = json.load(f)
+                except (json.JSONDecodeError, OSError) as e:
+                    logger.warning(f"Existing story.json unreadable for {project_id}: {e}")
+            if isinstance(existing, dict) and existing.get('scenes'):
+                # scenes exist: the script is edited around them
+                story = existing
+                story['master_script'] = master_data.get('master_script', '')
+            else:
+                story = {
+                    'title': master_data.get('title') or 'Video',
+                    'description': master_data.get('description') or '',
+                    'tags': master_data.get('tags') or [],
+                    'style': master_data.get('style') or 'cinematic',
+                    'characters': master_data.get('characters') or [],
+                    'scenes': [],
+                    'master_script': master_data.get('master_script', ''),
+                }
+                for key in ('project_type', 'aspect_ratio', 'total_duration'):
+                    if master_data.get(key) is not None:
+                        story[key] = master_data[key]
+            json_atomic.atomic_write_json(story_path, story, indent=2)
+
+        def modify_meta(meta):
+            meta['steps']['script'] = True
+            if master_data.get('master_script_director'):
+                meta[MASTER_SCRIPT_DIRECTOR_KEY] = master_data['master_script_director']
+        self.update_meta_safely(project_id, modify_meta)
+        logger.info(f"Master script saved for project: {project_id}")
+        return story
+
+    def update_master_script(self, project_id, master_script_text):
+        """Replace only the master script text of an existing story (user edit).
+
+        Raises FileNotFoundError when the project has no story.json yet, and
+        ValueError when the story carries scenes but no script to compare.
+        """
+        story_path = os.path.join(self.get_project_dir(project_id), "story.json")
+        if not os.path.exists(story_path):
+            raise FileNotFoundError(f"No story.json for project {project_id}")
+
+        with self.lock_project(project_id):
+            story = json_atomic.read_json(story_path, default=None)
+            if not isinstance(story, dict):
+                raise ValueError(f"Malformed story.json for project {project_id}")
+            story['master_script'] = master_script_text
+            json_atomic.atomic_write_json(story_path, story, indent=2)
+
+        def modify_meta(meta):
+            meta['steps']['script'] = True
+        self.update_meta_safely(project_id, modify_meta)
+        logger.info(f"Master script edited for project: {project_id}")
+        return story
 
     def save_shots(self, project_id, shots):
         """Save shot data (image prompts, motion prompts) and initialize status fields.
@@ -1463,6 +1605,14 @@ class ProjectManager:
     def get_music_dir(self, project_id):
         """Get the music directory for a project (generated scene/shot music)"""
         return os.path.join(self.projects_dir, project_id, "music")
+
+    def get_voices_dir(self, project_id):
+        """Get the voices directory for a project (character voice references)"""
+        return os.path.join(self.projects_dir, project_id, "voices")
+
+    def get_dialogue_dir(self, project_id):
+        """Get the dialogue directory for a project (scene dialogue audio)"""
+        return os.path.join(self.projects_dir, project_id, "dialogue")
 
     def get_shots(self, project_id):
         """Get shots from shots.json"""

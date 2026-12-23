@@ -16,6 +16,7 @@ import {
   decodeLegacyGeminiMode,
 } from "@/lib/geminiModes";
 import { FLOW_MODELS, DEFAULT_FLOW_MODEL } from "@/lib/flowModes";
+import { loadGenPref, saveGenPref } from "@/lib/generationPrefs";
 import { useUpdateShots } from "@/hooks/useShots";
 import { usePersistedState } from "@/hooks/usePersistedState";
 import { useProject } from "@/hooks/useProjects";
@@ -214,11 +215,24 @@ export function ShotGrid({ shots, projectId, scenes, characters, props: storyPro
 
   const [ttsMethod, setTtsMethod] = usePersistedState<string>(`batch_tts_method_${projectId}`, "local");
   const [ttsVoice, setTtsVoice] = usePersistedState<string>(`batch_tts_voice_${projectId}`, "en-US-AriaNeural");
-  const [resolution, setResolution] = usePersistedState<string>(`batch_resolution_${projectId}`, "720p");
+  // Shared per-project pref: stays in sync with the single-shot GenerationDialog
+  // (a resolution picked in either dialog is used by both).
+  const [resolution, setResolution] = useState<string>(
+    () => loadGenPref("video_resolution", projectId) ?? "720p"
+  );
+  // The single-shot dialog writes the same pref while this component stays
+  // mounted — re-read it when the batch modal opens, or the batch would queue
+  // with the resolution captured at mount (reported: 240p picked, batch ran 720p).
+  useEffect(() => {
+    if (showBatchModal) {
+      setResolution(loadGenPref("video_resolution", projectId) ?? "720p");
+    }
+  }, [showBatchModal, projectId]);
   const [generateSoundFX, setGenerateSoundFX] = usePersistedState<boolean>(`batch_generate_soundfx_${projectId}`, false);
   const [soundfxWorkflow, setSoundfxWorkflow] = usePersistedState<string>(`batch_soundfx_workflow_${projectId}`, "default");
   const [batchSoundfxPrompt, setBatchSoundfxPrompt] = usePersistedState<string>(`batch_soundfx_prompt_${projectId}`, "");
   const [batchNoMusic, setBatchNoMusic] = usePersistedState<boolean>(`batch_no_music_${projectId}`, false);
+  const [batchNoDialog, setBatchNoDialog] = usePersistedState<boolean>(`batch_no_dialog_${projectId}`, false);
   const [generateMusic, setGenerateMusic] = usePersistedState<boolean>(`batch_generate_music_${projectId}`, false);
   const [musicMode, setMusicMode] = usePersistedState<string>(`batch_music_mode_${projectId}`, "comfyui");
   const [musicWorkflow, setMusicWorkflow] = usePersistedState<string>(`batch_music_workflow_${projectId}`, "default");
@@ -544,6 +558,7 @@ export function ShotGrid({ shots, projectId, scenes, characters, props: storyPro
           gemini_thinking: geminiThinking,
           generate_soundfx: generateSoundFX,
           no_music: batchNoMusic,
+          no_dialog: batchNoDialog,
           soundfx_workflow: generateSoundFX ? soundfxWorkflow : undefined,
           soundfx_prompt: generateSoundFX && batchSoundfxPrompt ? batchSoundfxPrompt : undefined,
           generate_music: generateMusic,
@@ -591,6 +606,7 @@ export function ShotGrid({ shots, projectId, scenes, characters, props: storyPro
           gemini_thinking: geminiThinking,
           generate_soundfx: generateSoundFX,
           no_music: batchNoMusic,
+          no_dialog: batchNoDialog,
           soundfx_workflow: generateSoundFX ? soundfxWorkflow : undefined,
           soundfx_prompt: generateSoundFX && batchSoundfxPrompt ? batchSoundfxPrompt : undefined,
           generate_music: generateMusic,
@@ -2113,7 +2129,10 @@ export function ShotGrid({ shots, projectId, scenes, characters, props: storyPro
                     </label>
                     <Select
                       value={resolution}
-                      onValueChange={(val) => setResolution(val)}
+                      onValueChange={(val) => {
+                        setResolution(val);
+                        saveGenPref("video_resolution", projectId, val);
+                      }}
                     >
                       <SelectTrigger>
                         <SelectValue placeholder="Select Resolution" />
@@ -2143,6 +2162,22 @@ export function ShotGrid({ shots, projectId, scenes, characters, props: storyPro
                     </div>
                     <p className="text-[10px] text-muted-foreground italic -mt-2 ml-6">
                       Removes the non_diegetic_music section from every selected shot's H3 video prompt.
+                    </p>
+
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        id="batch-no-dialog"
+                        checked={batchNoDialog}
+                        onChange={(e) => setBatchNoDialog(e.target.checked)}
+                        className="w-4 h-4 rounded border-gray-300 text-primary focus:ring-primary cursor-pointer accent-primary"
+                      />
+                      <label htmlFor="batch-no-dialog" className="text-sm font-semibold">
+                        🚫💬 No Dialog (remove &lt;d&gt;&lt;/d&gt; speech blocks)
+                      </label>
+                    </div>
+                    <p className="text-[10px] text-muted-foreground italic -mt-2 ml-6">
+                      Removes all &lt;d&gt; speech blocks and their delivery-cue lines from every selected shot's H3 video prompt.
                     </p>
 
                     <div className="flex items-center gap-2">

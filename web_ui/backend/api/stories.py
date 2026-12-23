@@ -17,7 +17,10 @@ from web_ui.backend.models.story import (
     UpdateStoryRequest, RegenerateStoryRequest,
     GenerateSceneNarrationRequest, BatchGenerateNarrationRequest,
     GenerateSceneMusicRequest,
-    SelectSceneNarrationRequest, BackgroundGenerationRequest
+    SelectSceneNarrationRequest, BackgroundGenerationRequest,
+    GenerateSceneDialogueRequest, BatchGenerateDialogueRequest,
+    SelectSceneDialogueRequest, GenerateCharacterVoiceRequest,
+    GenerateScriptRequest, UpdateMasterScriptRequest, GenerateScenesRequest
 )
 from pydantic import BaseModel, Field
 from typing import Optional, Dict
@@ -52,9 +55,11 @@ def _apply_character_ref_path(character: dict, variant: str, variant_name: Optio
     character[f"{variant}_reference_image_path"] = relative_path
 from web_ui.backend.services.project_service import ProjectService
 from web_ui.backend.services.generation_service import get_generation_service
-from core.story_engine import build_story, normalize_scene_ids
+from core.story_engine import (build_story, normalize_scene_ids,
+                               generate_master_script, generate_scenes)
 from core.scene_ids import scene_file_tag
 from core.project_manager import ProjectManager
+from core.story_stages import scenes_are_stale
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/projects/{project_id}/story", tags=["stories"])
@@ -356,6 +361,168 @@ async def select_scene_narration(project_id: str, scene_id: str, request: Select
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
 
 
+@router.post("/scenes/{scene_id}/generate-dialogue")
+async def generate_scene_dialogue(project_id: str, scene_id: str, request: GenerateSceneDialogueRequest):
+    """Generate dialogue audio for a single scene"""
+    try:
+        # Start background task
+        asyncio.create_task(generation_service.regenerate_scene_dialogue(
+            project_id, scene_id,
+            tts_method=request.tts_method,
+            tts_workflow=request.tts_workflow,
+            voices=request.voices,
+            output_mode=request.output_mode,
+            speakers_mode=request.speakers_mode,
+            voice_guidance=request.voice_guidance,
+            seed=request.seed
+        ))
+        return {"status": "queued", "message": f"Dialogue audio generation for scene {scene_id} started"}
+    except Exception as e:
+        logger.error(f"Error starting dialogue generation: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to start dialogue generation: {str(e)}"
+        )
+
+
+@router.post("/batch-generate-dialogue")
+async def batch_generate_dialogue(project_id: str, request: BatchGenerateDialogueRequest):
+    """Batch generate dialogue audio for multiple scenes"""
+    try:
+        # Start background task
+        asyncio.create_task(generation_service.run_batch_dialogue_generation(
+            project_id, request
+        ))
+        return {"status": "queued", "message": f"Batch dialogue generation for {len(request.scene_indices)} scenes started"}
+    except Exception as e:
+        logger.error(f"Error starting batch dialogue generation: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to start batch dialogue generation: {str(e)}"
+        )
+
+
+@router.post("/scenes/{scene_id}/cancel-dialogue")
+async def cancel_scene_dialogue(project_id: str, scene_id: str):
+    """Cancel dialogue audio generation for a scene"""
+    try:
+        generation_service.cancel_scene_dialogue(project_id, scene_id)
+        return {"status": "success", "message": f"Cancelled dialogue generation for scene {scene_id}"}
+    except Exception as e:
+        logger.error(f"Error cancelling dialogue generation: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to cancel dialogue generation: {str(e)}"
+        )
+
+
+@router.delete("/scenes/{scene_id}/dialogue")
+async def delete_scene_dialogue(project_id: str, scene_id: str):
+    """Delete the generated dialogue audio for a scene (active + all variations)"""
+    try:
+        project_dir = project_manager.get_project_dir(project_id)
+        story_path = os.path.join(project_dir, "story.json")
+        with open(story_path, 'r', encoding='utf-8') as f:
+            story_data = json.load(f)
+
+        scenes = story_data.get('scenes', [])
+        scene = _find_scene(scenes, scene_id)
+        if scene is None:
+            raise ValueError(f"Scene {scene_id} not found in story")
+
+        # Collect every dialogue file referenced by the scene
+        rel_paths = list(scene.get('dialogue_paths', []))
+        if scene.get('dialogue_path') and scene['dialogue_path'] not in rel_paths:
+            rel_paths.append(scene['dialogue_path'])
+        rel_paths.extend(scene.get('dialogue_line_paths', []))
+
+        dialogue_dir = os.path.realpath(os.path.join(project_dir, "dialogue"))
+        deleted = []
+        for rel_path in rel_paths:
+            # rel paths look like "dialogue/scene_001_....mp3"
+            file_path = os.path.realpath(os.path.join(project_dir, rel_path))
+            if not file_path.startswith(dialogue_dir + os.sep):
+                logger.warning(f"Skipping dialogue path outside project dialogue dir: {rel_path}")
+                continue
+            if os.path.exists(file_path):
+                os.remove(file_path)
+                deleted.append(rel_path)
+
+        # Clear the dialogue refs on the FRESH story under the project lock
+        def clear_scene_dialogue(current_story):
+            scene = _find_scene(current_story.get('scenes', []), scene_id)
+            if scene is not None:
+                scene.pop('dialogue_path', None)
+                scene.pop('dialogue_paths', None)
+                scene.pop('dialogue_line_paths', None)
+
+        story_data = project_manager.update_story_safely(project_id, clear_scene_dialogue) or story_data
+
+        from web_ui.backend.websocket.manager import manager
+        manager.broadcast_sync(project_id, {
+            "type": "dialogue_deleted",
+            "project_id": project_id,
+            "scene_id": scene_id,
+            "deleted": deleted
+        })
+
+        return {"status": "success", "deleted": deleted}
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Project {project_id} not found")
+    except Exception as e:
+        logger.error(f"Error deleting dialogue audio: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to delete dialogue audio: {str(e)}"
+        )
+
+
+@router.post("/scenes/{scene_id}/select-dialogue")
+async def select_scene_dialogue(project_id: str, scene_id: str, request: SelectSceneDialogueRequest):
+    """Select the active dialogue audio variation for a scene"""
+    try:
+        # Load story
+        project_dir = project_manager.get_project_dir(project_id)
+        story_path = os.path.join(project_dir, "story.json")
+        with open(story_path, 'r', encoding='utf-8') as f:
+            story_data = json.load(f)
+
+        scenes = story_data.get('scenes', [])
+        scene = _find_scene(scenes, scene_id)
+        if scene is None:
+            raise ValueError(f"Scene {scene_id} not found in story")
+
+        # Verify the path exists in dialogue_paths
+        if 'dialogue_paths' not in scene or request.dialogue_path not in scene['dialogue_paths']:
+            raise ValueError("Dialogue path not found in variations")
+
+        # Update active path on the FRESH story under the project lock
+        def select_scene_dialogue(current_story):
+            target = _find_scene(current_story.get('scenes', []), scene_id)
+            if target is not None:
+                target['dialogue_path'] = request.dialogue_path
+
+        story_data = project_manager.update_story_safely(project_id, select_scene_dialogue) or story_data
+
+        # Broadcast the change
+        from web_ui.backend.websocket.manager import manager
+        manager.broadcast_sync(project_id, {
+            "type": "dialogue_selected",
+            "project_id": project_id,
+            "scene_id": scene_id,
+            "dialogue_path": request.dialogue_path
+        })
+
+        return {"status": "success", "dialogue_path": request.dialogue_path}
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    except Exception as e:
+        logger.error(f"Error selecting dialogue audio: {e}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+
 @router.get("")
 async def get_story(project_id: str):
     """Get story JSON"""
@@ -441,15 +608,16 @@ async def update_story(project_id: str, request: UpdateStoryRequest):
         )
 
 
-def _record_story_error(project_id: str, message: str) -> None:
-    """Persist (or clear with an empty message) the story step error in project
-    meta so clients can tell a failed story generation from a pending one."""
+def _record_story_error(project_id: str, message: str, step: str = "story") -> None:
+    """Persist (or clear with an empty message) the step's error in project
+    meta so clients can tell a failed generation from a pending one.
+    ``step`` is 'story' (scenes, the combined call) or 'script' (master script)."""
     def _set_error(current_meta):
         errors = current_meta.setdefault('errors', {})
         if message:
-            errors['story'] = message
+            errors[step] = message
         else:
-            errors.pop('story', None)
+            errors.pop(step, None)
     try:
         project_manager.update_meta_safely(project_id, _set_error)
     except Exception:
@@ -571,6 +739,203 @@ async def generate_story(project_id: str, request: RegenerateStoryRequest):
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to regenerate story: {str(e)}"
+        )
+
+
+# --- Story stages: the master script and the scenes generated from it ---
+#
+# Both stages share the story.json artifact and the /story routes of this
+# router (GET/PUT "" and its sub-routes). These two routers add the stage
+# actions and the script text itself:
+#   POST /api/projects/{id}/script/generate   — stage 1
+#   GET/PUT /api/projects/{id}/script         — read / edit the script
+#   POST /api/projects/{id}/scenes/generate   — stage 2 (from the saved script)
+#   POST /api/projects/{id}/story/generate    — both stages in one call
+script_router = APIRouter(prefix="/api/projects/{project_id}/script", tags=["stories"])
+scenes_router = APIRouter(prefix="/api/projects/{project_id}/scenes", tags=["stories"])
+
+
+def _story_settings(meta: dict):
+    """(target_length, aspect_ratio) a story generation call runs with."""
+    import config
+    target_length = meta.get("total_duration")
+    if target_length is None:
+        target_length = config.TARGET_VIDEO_LENGTH if hasattr(config, 'TARGET_VIDEO_LENGTH') else None
+    return target_length, meta.get("aspect_ratio", "16:9")
+
+
+def _stages_not_applicable(meta: dict) -> Optional[str]:
+    """Why the staged story flow does not apply to this project (None = it does)."""
+    from web_ui.backend.models.story import ProjectType
+    p_type = meta.get('project_type')
+    if p_type == ProjectType.THEN_VS_NOW or p_type == 2:
+        return "ThenVsNow projects generate their story in one call — use POST /api/projects/{project_id}/story/generate."
+    if p_type == ProjectType.ASMR_GLASS_CUTTING or p_type == 4:
+        return "ASMR projects generate their story in one call — use POST /api/projects/{project_id}/story/generate."
+    if meta.get('prompts_file'):
+        return "This project was created from a prompts file — use POST /api/projects/{project_id}/story/generate."
+    return None
+
+
+@script_router.post("/generate")
+async def generate_script(project_id: str, request: GenerateScriptRequest):
+    """Story stage 1: generate the master script from the project's idea."""
+    try:
+        meta = project_manager.load_project(project_id)
+        if not meta:
+            raise FileNotFoundError(f"Project {project_id} not found")
+        reason = _stages_not_applicable(meta)
+        if reason:
+            raise HTTPException(status_code=400, detail=reason)
+
+        idea = meta["idea"]
+        target_length, aspect_ratio = _story_settings(meta)
+        script_data = generate_master_script(
+            idea,
+            meta.get('scene_director') or 'default',
+            target_length,
+            master_script_director=request.director or meta.get('master_script_director'),
+        )
+        script_data['project_type'] = meta.get('project_type', 1)
+        script_data['aspect_ratio'] = aspect_ratio
+        if target_length is not None:
+            script_data['total_duration'] = int(target_length)
+
+        project_manager.save_master_script(project_id, script_data)
+        _record_story_error(project_id, "", step="script")
+        return project_service.get_project(project_id)
+    except HTTPException:
+        raise
+    except FileNotFoundError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Project {project_id} not found"
+        )
+    except ValueError as e:
+        logger.error(f"Error generating master script: {e}")
+        _record_story_error(project_id, str(e), step="script")
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"Error generating master script: {e}")
+        _record_story_error(project_id, str(e), step="script")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to generate master script: {str(e)}"
+        )
+
+
+@script_router.get("")
+async def get_script(project_id: str):
+    """The project's master script and the state of the scenes made from it."""
+    try:
+        meta = project_manager.load_project(project_id)
+        if not meta:
+            raise FileNotFoundError(f"Project {project_id} not found")
+        story = project_manager.get_story(project_id)
+        if not isinstance(story, dict) or not str(story.get('master_script') or '').strip():
+            raise HTTPException(
+                status_code=404,
+                detail=f"No master script yet for project {project_id} — generate one with POST /api/projects/{project_id}/script/generate"
+            )
+        return {
+            "master_script": story.get("master_script"),
+            "master_script_director": meta.get('master_script_director'),
+            "scene_director": meta.get('scene_director'),
+            "has_scenes": bool(story.get('scenes')),
+            "scenes_stale": scenes_are_stale(meta, story),
+        }
+    except HTTPException:
+        raise
+    except FileNotFoundError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Project {project_id} not found"
+        )
+    except Exception as e:
+        logger.error(f"Error getting master script: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to get master script: {str(e)}"
+        )
+
+
+@script_router.put("")
+async def update_script(project_id: str, request: UpdateMasterScriptRequest):
+    """Edit the project's master script text (user edit; no LLM call)."""
+    try:
+        project_manager.update_master_script(project_id, request.master_script)
+        return project_service.get_project(project_id)
+    except FileNotFoundError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"No master script to edit yet for project {project_id} — generate one with POST /api/projects/{project_id}/script/generate"
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"Error updating master script: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to update master script: {str(e)}"
+        )
+
+
+@scenes_router.post("/generate")
+async def generate_scenes_from_script(project_id: str, request: GenerateScenesRequest):
+    """Story stage 2: break the saved master script into scenes.
+
+    The scene director is authoritative for title, style, cast and scenes;
+    existing shots are left untouched, as with the combined call.
+    """
+    try:
+        meta = project_manager.load_project(project_id)
+        if not meta:
+            raise FileNotFoundError(f"Project {project_id} not found")
+        reason = _stages_not_applicable(meta)
+        if reason:
+            raise HTTPException(status_code=400, detail=reason)
+
+        story = project_manager.get_story(project_id)
+        master_script = str((story or {}).get('master_script') or '').strip()
+        if not master_script:
+            raise HTTPException(
+                status_code=400,
+                detail=(f"No master script saved for project {project_id} yet. "
+                        f"Generate one with POST /api/projects/{project_id}/script/generate, "
+                        f"or run both stages in one call with POST /api/projects/{project_id}/story/generate.")
+            )
+
+        idea = meta["idea"]
+        target_length, aspect_ratio = _story_settings(meta)
+        scene_story = generate_scenes(
+            idea, master_script,
+            request.director or meta.get('scene_director') or 'default',
+            target_length, aspect_ratio,
+            master_data=story,
+        )
+        # Stamp project_type from metadata so clients can group by type
+        scene_story['project_type'] = scene_story.get('project_type') or meta.get('project_type', 1)
+
+        project_manager.save_story(project_id, json.dumps(scene_story, ensure_ascii=False, indent=2))
+        _record_story_error(project_id, "")
+        return project_service.get_project(project_id)
+    except HTTPException:
+        raise
+    except FileNotFoundError:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Project {project_id} not found"
+        )
+    except ValueError as e:
+        logger.error(f"Error generating scenes: {e}")
+        _record_story_error(project_id, str(e))
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"Error generating scenes: {e}")
+        _record_story_error(project_id, str(e))
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to generate scenes: {str(e)}"
         )
 
 
@@ -762,6 +1127,187 @@ class UseCharacterAssetRequest(BaseModel):
     ref: str = Field(..., description='Asset ref: "i/9f3ab21c" (library) or "p/{project_id}/{media_dir}/{filename}" (project media)')
     variant: Optional[str] = Field(default="character", description="'then', 'now', or 'character'")
     variant_name: Optional[str] = Field(default=None, description="characters[].variants[] name — attaches into that variant instead of the base field")
+
+
+@router.post("/ensure-narrator")
+async def ensure_narrator(project_id: str):
+    """Idempotently add the voice-only Narrator character to the story.
+
+    Appends `{"name": "Narrator", "voice_only": true}` when the story has no
+    voice-only character yet; existing character indices stay valid."""
+    try:
+        project_dir = project_manager.get_project_dir(project_id)
+        story_path = os.path.join(project_dir, "story.json")
+        with open(story_path, 'r', encoding='utf-8') as f:
+            story_data = json.load(f)
+
+        from core.voice_references import ensure_narrator_character
+        added = ensure_narrator_character(story_data)
+        if added:
+            story_data = project_manager.update_story_safely(project_id, lambda s: ensure_narrator_character(s)) or story_data
+
+            from web_ui.backend.websocket.manager import manager
+            manager.broadcast_sync(project_id, {
+                "type": "story_updated",
+                "project_id": project_id,
+                "story": story_data
+            })
+
+        return {"status": "success", "added": added}
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Project {project_id} not found")
+    except Exception as e:
+        logger.error(f"Error ensuring narrator character: {e}")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+
+@router.post("/characters/{character_index}/generate-voice")
+async def generate_character_voice(project_id: str, character_index: int, request: GenerateCharacterVoiceRequest):
+    """Generate a test voice for a character (Drama3) and encode it as a reusable voice reference"""
+    try:
+        project_dir = project_manager.get_project_dir(project_id)
+        story_path = os.path.join(project_dir, "story.json")
+        with open(story_path, 'r', encoding='utf-8') as f:
+            story_data = json.load(f)
+        characters = story_data.get('characters', [])
+        if not (0 <= character_index < len(characters)):
+            raise ValueError(f"Character index {character_index} out of range")
+
+        # Start background task (WS step: "character_voice")
+        asyncio.create_task(generation_service.generate_character_voice(
+            project_id, character_index,
+            sample_text=request.sample_text,
+            seed=request.seed
+        ))
+        return {"status": "queued", "message": f"Voice generation for character {character_index} started"}
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    except Exception as e:
+        logger.error(f"Error starting voice generation: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to start voice generation: {str(e)}"
+        )
+
+
+# Audio extensions accepted for voice reference uploads (mirrors music uploads)
+_VOICE_UPLOAD_EXTS = ('.mp3', '.wav', '.ogg', '.m4a', '.aac', '.flac')
+
+
+@router.post("/characters/{character_index}/upload-voice")
+async def upload_character_voice(
+    project_id: str,
+    character_index: int,
+    file: UploadFile = File(...),
+    encode: bool = False
+):
+    """Upload a voice reference clip for a character; optionally encode it as a Drama3 voice"""
+    try:
+        project_dir = project_manager.get_project_dir(project_id)
+        story_path = os.path.join(project_dir, "story.json")
+        with open(story_path, 'r', encoding='utf-8') as f:
+            story_data = json.load(f)
+        characters = story_data.get('characters', [])
+        if not (0 <= character_index < len(characters)):
+            raise ValueError(f"Character index {character_index} out of range")
+
+        file_extension = os.path.splitext(file.filename)[1].lower() if file.filename else '.mp3'
+        if file_extension not in _VOICE_UPLOAD_EXTS:
+            raise ValueError(f"Unsupported voice file type '{file_extension}' — use one of: {', '.join(_VOICE_UPLOAD_EXTS)}")
+
+        from core.voice_references import _next_voice_version
+        voices_dir = os.path.join(project_dir, "voices")
+        os.makedirs(voices_dir, exist_ok=True)
+        next_version = _next_voice_version(voices_dir, character_index)
+        unique_filename = f"voice_{character_index:03d}_{next_version:03d}{file_extension}"
+        file_path = os.path.join(voices_dir, unique_filename)
+
+        with open(file_path, 'wb') as f:
+            shutil.copyfileobj(file.file, f)
+
+        relative_path = f"voices/{unique_filename}"
+
+        def set_voice_ref(current_story):
+            current_characters = current_story.get('characters', [])
+            if 0 <= character_index < len(current_characters):
+                current_characters[character_index]['voice_reference_path'] = relative_path
+
+        story_data = project_manager.update_story_safely(project_id, set_voice_ref) or story_data
+
+        if encode:
+            # Background task (WS step: "character_voice") — the Drama3 encode
+            # can take a while on first run (model load + ASR)
+            asyncio.create_task(generation_service.encode_character_voice_reference(
+                project_id, character_index, relative_path
+            ))
+
+        # Broadcast update
+        from web_ui.backend.websocket.manager import manager
+        manager.broadcast_sync(project_id, {
+            "type": "story_updated",
+            "project_id": project_id,
+            "story": story_data
+        })
+
+        logger.info(f"Uploaded voice reference for character {character_index}: {unique_filename}")
+
+        return {
+            "status": "success",
+            "character_index": character_index,
+            "voice_path": relative_path,
+            "encoding": encode,
+            "message": "Voice reference uploaded successfully"
+        }
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    except Exception as e:
+        logger.error(f"Error uploading character voice: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to upload voice reference: {str(e)}"
+        )
+
+
+@router.delete("/characters/{character_index}/voice")
+async def delete_character_voice(project_id: str, character_index: int):
+    """Delete a character's voice reference (clip files + encoded Drama3 voice name)"""
+    try:
+        project_dir = project_manager.get_project_dir(project_id)
+
+        # Remove the versioned clip family from disk
+        import glob as _glob
+        voices_dir = os.path.join(project_dir, "voices")
+        deleted = []
+        if os.path.isdir(voices_dir):
+            for clip in _glob.glob(os.path.join(voices_dir, f"voice_{character_index:03d}_*.*")):
+                try:
+                    os.remove(clip)
+                    deleted.append(os.path.basename(clip))
+                except OSError:
+                    pass
+
+        def clear_voice(current_story):
+            current_characters = current_story.get('characters', [])
+            if 0 <= character_index < len(current_characters):
+                char = current_characters[character_index]
+                char.pop('voice_reference_path', None)
+                char.pop('drama3_voice', None)
+
+        project_manager.update_story_safely(project_id, clear_voice)
+
+        from web_ui.backend.websocket.manager import manager
+        story_data = project_manager.get_story(project_id)
+        manager.broadcast_sync(project_id, {"type": "story_updated", "project_id": project_id, "story": story_data})
+
+        return {"status": "success", "deleted": deleted}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error deleting character voice: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to delete character voice: {str(e)}"
+        )
 
 
 @router.post("/characters/{character_index}/use-asset")

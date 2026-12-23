@@ -208,6 +208,38 @@ export function EditorLayout({ projectId }: EditorLayoutProps) {
         });
       }
 
+      // Scene dialogue audio — placed on the Dialogue track (a3) anchored to
+      // the scene's shot span, exactly like narration (a1)
+      if (project.story && project.story.scenes) {
+        project.story.scenes.forEach((scene: any, index: number) => {
+          if (!scene.dialogue_path) return;
+          const sceneShots = (project.shots || []).filter((s: Shot) => s.scene_id === scene.scene_id);
+          const spans = sceneShots
+            .map((s: Shot) => shotSpans.get(s.index))
+            .filter(Boolean) as { start: number; end: number }[];
+          let dialogueStart: number;
+          let dialogueDuration: number;
+          if (spans.length) {
+            dialogueStart = Math.min(...spans.map(s => s.start));
+            dialogueDuration = Math.max(...spans.map(s => s.end)) - dialogueStart;
+          } else {
+            dialogueStart = currentAudioTime;
+            dialogueDuration = scene.scene_duration || 5;
+          }
+          newClips.push({
+            id: `d-scene-${index}`,
+            trackId: 'a3',
+            type: 'audio',
+            name: `Dialogue Scene ${index + 1}`,
+            url: `${process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000'}/api/projects/${id}/dialogue/${scene.dialogue_path.split(/[\\/]/).pop()}`,
+            startAt: dialogueStart,
+            duration: dialogueDuration,
+            sourceStart: 0,
+            sourceDuration: dialogueDuration
+          });
+        });
+      }
+
       // Background music — generated or uploaded — placed across its shots'
       // time range: scene music spans from the scene's first shot start to the
       // scene's last shot end (BGM/SFX track); shot music spans its own shot

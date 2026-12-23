@@ -1,6 +1,6 @@
 ---
 name: new-project-wizard
-description: Use when the user wants to create a new video project from an idea — sets project type, directors, aspect ratio, r2v mode, generates the story, and queues shot generation.
+description: Use when the user wants to create a new video project from an idea — sets project type, directors, aspect ratio, r2v mode, generates the story in stages, and queues shot generation.
 ---
 
 # New project wizard
@@ -34,19 +34,24 @@ can just say "ok" or override), then WAIT for the answers:
 
 ## 2. Pick directors — show the list, let the user choose
 If the user did not name a director, call `list_directors` and present the
-matching story/shots directors as a short list so the user can select one —
+matching scene/shots directors as a short list so the user can select one —
 never pick silently. Mark the sensible default: documentary →
 `netflix_documentary`; movie → `movie/<genre>` per their genre (e.g.
 `movie/action`).
 - r2v projects need shots directors that support references — `default` works,
   or a `base_shots_r2v_singularity`-based director for singularity mode.
+- The master script director (documentary/movie only) can stay automatic —
+  pass `master_script_director` only when the user names one.
 
 ## 3. Create + generate
-1. `create_project` with the settings — only once every required setting from
-   steps 1–2 is confirmed by the user.
-2. `generate_story` (LLM call, 10–60 s — tell the user it takes a moment).
+1. `create_project` with the settings (scene director via `scene_director`) —
+   only once every required setting from steps 1–2 is confirmed by the user.
+2. Documentary/movie: run the stages — `generate_master_script`, show the user
+   the script (`get_master_script`), optionally `update_master_script` with
+   their edits, then `generate_scenes` (each an LLM call, 10–60 s — tell the
+   user it takes a moment). ThenVsNow/ASMR: a single `generate_story` call.
 3. Review: `get_project_overview`. If scene count/duration looks off, adjust with
-   `update_scene` or rerun `generate_story` with a different director.
+   `update_scene` or rerun `generate_scenes` with a different director.
 4. Character consistency matters? `generate_character_reference` for each main
    character BEFORE shot images.
 

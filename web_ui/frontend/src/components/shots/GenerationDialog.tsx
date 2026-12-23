@@ -57,6 +57,10 @@ export interface GenerationConfig {
   musicWorkflow?: string;
   musicPrompt?: string;
   noMusic?: boolean;
+  /** Strip all <d>...</d> speech blocks from the H3 video prompt */
+  noDialog?: boolean;
+  /** Voice attachment for r2v video generation: none/character_voice/dialog_audio */
+  voiceRefMode?: string;
   /** System sheet template name (templates/ folder) for this sheet. */
   template?: string;
   /** User-filled template placeholder values (e.g. the chosen Style). */
@@ -290,6 +294,8 @@ export function GenerationDialog({
 
   // Sticky generation seed (video/soundfx/music; image uses imgOpts.seed)
   const [seed, setSeed] = useState<number | "">("");
+  // Voice attachment for r2v generation (Phase 5, flag-gated)
+  const [voiceRefMode, setVoiceRefMode] = useState("none");
 
   // Per-workflow Steps overrides (saved server-side in workflow_steps.json)
   const { data: stepsMap } = useWorkflowSteps();
@@ -309,6 +315,7 @@ export function GenerationDialog({
   const [generateSoundFX, setGenerateSoundFX] = useState(false);
   const [draftLowResVideo, setDraftLowResVideo] = useState(false);
   const [noMusic, setNoMusic] = useState(false);
+  const [noDialog, setNoDialog] = useState(false);
   const [resolution, setResolution] = useState("720p");
   
   // Override toggle and custom prompt
@@ -400,6 +407,9 @@ export function GenerationDialog({
         const savedNoMusic = loadGenPref("video_no_music", projectId);
         setNoMusic(savedNoMusic === "true");
 
+        const savedNoDialog = loadGenPref("video_no_dialog", projectId);
+        setNoDialog(savedNoDialog === "true");
+
         const savedRes = loadGenPref("video_resolution", projectId);
         if (savedRes) setResolution(savedRes);
 
@@ -488,6 +498,7 @@ export function GenerationDialog({
       appendImagePrompt: type === "video" ? appendImagePrompt : undefined,
       generateSoundFX: type === "video" ? generateSoundFX : undefined,
       noMusic: type === "video" ? noMusic : undefined,
+      noDialog: type === "video" ? noDialog : undefined,
       draftLowResVideo: type === "video" ? draftLowResVideo : undefined,
       resolution: type === "video" ? resolution : undefined,
       gemini_mode: isGeminiweb ? `${geminiModelValue}|${geminiThinkingValue}` : undefined,
@@ -499,6 +510,7 @@ export function GenerationDialog({
       musicMode: type === "music" ? musicMode : undefined,
       musicWorkflow: type === "music" && musicMode === "comfyui" ? musicWorkflow : undefined,
       musicPrompt: type === "music" ? (musicPrompt || undefined) : undefined,
+      voiceRefMode: type === "video" && mode === "comfyui" && voiceRefMode !== "none" ? voiceRefMode : undefined,
       template: usingTemplate ? templateName : undefined,
       templateValues: usingTemplate ? filledValues : undefined,
     });
@@ -824,6 +836,24 @@ export function GenerationDialog({
                 />
               )}
 
+              {mode === "comfyui" && globalConfig?.ref2video_voice_refs && (
+                <div className="space-y-2">
+                  <label className="block text-xs font-medium text-muted-foreground">
+                    Voice Attachment (r2v — needs a workflow with [ref_audio_N] slots)
+                  </label>
+                  <Select value={voiceRefMode} onValueChange={setVoiceRefMode}>
+                    <SelectTrigger className="h-8 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">No voice reference</SelectItem>
+                      <SelectItem value="character_voice">Character voice reference</SelectItem>
+                      <SelectItem value="dialog_audio">Dialog voice reference (per-line audio)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+
               <div className="space-y-2 mt-4 border-t pt-4">
                 <label className="block text-[10px] font-medium text-muted-foreground mb-1">
                   Append Image Prompt to Motion Prompt
@@ -860,6 +890,22 @@ export function GenerationDialog({
                 />
                 <label htmlFor="regen-no-music" className="text-sm">
                   🚫🎵 No H3 Music (remove music prompt section)
+                </label>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  id="regen-no-dialog"
+                  checked={noDialog}
+                  onChange={(e) => {
+                    setNoDialog(e.target.checked);
+                    saveGenPref("video_no_dialog", projectId, e.target.checked.toString());
+                  }}
+                  className="w-4 h-4 rounded border-gray-300 text-primary focus:ring-primary cursor-pointer accent-primary"
+                />
+                <label htmlFor="regen-no-dialog" className="text-sm">
+                  🚫💬 No Dialog (remove &lt;d&gt;&lt;/d&gt; speech blocks)
                 </label>
               </div>
 

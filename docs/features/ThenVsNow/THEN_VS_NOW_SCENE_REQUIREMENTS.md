@@ -14,7 +14,7 @@
 
 ## Overview
 
-The ThenVsNow story director has been enhanced with **7 mandatory scene detail requirements** to ensure ultra-realistic, production-accurate set recreations.
+The ThenVsNow scene director has been enhanced with **7 mandatory scene detail requirements** to ensure ultra-realistic, production-accurate set recreations.
 
 ---
 
@@ -278,7 +278,7 @@ Hyper-realistic, 4K cinematic, behind-the-scenes realism.
 
 ### File Modified
 
-**File:** `directors/story/then_vs_now.md`
+**File:** `directors/scenes/then_vs_now.md`
 
 **Changes:**
 - Lines 97-149: Added 7 mandatory scene detail requirements

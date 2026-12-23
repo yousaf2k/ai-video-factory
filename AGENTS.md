@@ -48,17 +48,24 @@ pytest tests/ --cov=core --cov-report=html
 ### Pipeline Flow
 
 ```
-Idea → Story → Scene Graph → Shots → Images → Videos → Narration
-        ↓        ↓            ↓       ↓        ↓         ↓
-     LLM     Scene       Shot      Image    ComfyUI   TTS
-    Engine    Graph      Planner  Generator  /Flow    Engine
+Idea → Master Script → Scenes → Shots → Images → Videos → Narration
+          ↓              ↓        ↓       ↓        ↓         ↓
+       LLM (stage 1)   LLM      Shot    Image    ComfyUI   TTS
+      Master Script  (stage 2)  Planner Generator  /Flow    Engine
+      Director       Scene
+                     Director
 ```
+
+Story is user-driven in three stages — Master Script Director → Scene Director
+→ Shots Director (one director type per stage); `POST /story/generate` remains
+the one-click combined call for ThenVsNow/ASMR/prompts-file projects. See
+`docs/features/STORY_STAGES.md`.
 
 ### Core Components (`core/`)
 
 - **LLM layer** (`llm_engine.py`, `gemini_engine.py`): provider abstraction, text + JSON-structured outputs, selected via `LLM_PROVIDER`.
 - **Director system** (`director_loader.py`): modular prompt templates in `directors/` with `{{include:name}}` composition and `{USER_INPUT}` placeholder.
-- **Story pipeline** (`story_engine.py`, `shot_planner.py`): story → visual scenes → shots with camera movements, prompts, durations; scene duration validation and auto-correction.
+- **Story pipeline** (`story_engine.py`, `story_stages.py`, `shot_planner.py`): master script → scenes → shots with camera movements, prompts, durations; scene duration validation and auto-correction; master-script hash tracks scene staleness.
 - **Dialogue layer** (`dialogue.py`): scripted movie dialogue — speech matching/normalisation helpers shared by the story pass and the shot planner's coverage check (see `docs/features/MOVIE_DIALOGUE.md`).
 - **Generation layer** (`image_generator.py`, `comfyui_image_generator.py`, `geminiweb_image_generator.py`, `flowweb_image_generator.py`, `comfy_client.py`, `flowweb_video_generator.py`): Gemini API / ComfyUI (Flux, Krea2, HiDream, Z-Image) / GeminiWeb + Google Flow browser automation for images; Wan 2.2, MiniMax H3, LTX-2 via ComfyUI for video.
 - **ComfyUI server pool** (`comfyui_servers.py`): registry of ComfyUI servers, each with a URL, optional input/output directories, a concurrent-request limit and the asset types it renders (`all` / `image` / `video` / `audio` / `background` / `music`). The queue routes every ComfyUI item to an enabled, online server allowed for its asset type with a free slot (least busy wins), so several machines render in parallel. The default server is the `.env` setup (`COMFY_URL`, `COMFY_OUTPUT_DIR`, `COMFY_INPUT_DIR`, `CONCURRENT_COMFYUI_LIMIT`) — editable, not deletable; extra servers live in `comfyui_servers.json` next to `.env`. Code binds the chosen server with `comfyui_servers.use_server()` / `bind()`; `comfy_client` resolves every URL and directory through `current_server()`, so unbound callers keep using the default server. Remote servers fetch results and send input images over HTTP.
@@ -71,7 +78,7 @@ Idea → Story → Scene Graph → Shots → Images → Videos → Narration
 
 **Backend** (`web_ui/backend/`) — FastAPI + WebSocket (`/api/ws/progress/{project_id}`):
 - `api/`: routers — `projects.py`, `stories.py`, `editor.py`, `shots.py`, `queue.py`, `assets.py`, `config_api.py`, `comfyui.py` (server pool CRUD / status / test), `agent.py` (AI Agent Assistant REST + `/api/agent/ws` streaming chat)
-- `services/`: business logic — `project_service.py`, `generation_service.py`, `queue_service.py`, `asset_service.py`, `export_service.py`, `agent/` (engine, 57-tool registry incl. `view_image` vision, skills loader, MCP client — see `docs/features/AGENT_ASSISTANT.md`)
+- `services/`: business logic — `project_service.py`, `generation_service.py`, `queue_service.py`, `asset_service.py`, `export_service.py`, `agent/` (engine, 62-tool registry incl. `view_image` vision, skills loader, MCP client — see `docs/features/AGENT_ASSISTANT.md`)
 - `models/`: Pydantic schemas per domain (project, story, shot, queue, asset, agent)
 
 **Frontend** (`web_ui/frontend/`) — Next.js 14 App Router, React Query, Radix UI + Tailwind CSS, Zustand, DnD Kit:
@@ -131,26 +138,29 @@ Notable defaults: `IMAGE_WORKFLOW = "krea2_reference"`, `VIDEO_WORKFLOW = "wan22
 
 ## Director Development
 
-1. Create a `.md` file in the right category: `directors/story/…` or `directors/shots/…`
+1. Create a `.md` file in the right category: `directors/scenes/…`, `directors/master_script/…` or `directors/shots/…`
 2. Use `{USER_INPUT}` for dynamic content and `{{include:name}}` for composition — name has no `.md` extension and is resolved relative to the including file's directory, its sibling subdirectories, and the director type root (e.g. `{{include:styles/style_shots_artistic}}`, `{{include:_base/base_movie_standard}}`)
-3. Select it by name as the story or shots director in the Web UI's new-project dialog (subdirectory paths like `asmr/asmr_glass_cutting` work)
-4. Story generation is two-pass: Pass 1 writes a master script from `<family>/_base/master_script.md` (movie and documentary ship one; other families fall back to the documentary version), Pass 2 breaks it into scenes with the selected director — Pass 2 is authoritative for `title`/`style`
-5. Movie stories are **screenplays with a dialogue layer**: Pass 1 is dialogue-first, Pass 2 uses the movie-family `movie/_base/_output_format.md` (an include resolves to a same-folder file before the type-root one), and every scene carries `dialogue: [{speaker, line, delivery}]`. Budgets come from `{DIALOGUE_WORD_COUNT}` / `{NARRATION_WORD_COUNT}` (`MOVIE_DIALOGUE_SHARE` / `MOVIE_NARRATION_SHARE`). Because models cannot be trusted with word counts or dialogue language, `story_engine` checks the result deterministically: the dialogue language named in the idea (`detect_dialogue_language` → `{DIALOGUE_LANGUAGE}`, with a translation pass when the script is wrong) and `fit_story_dialogue` (too few lines, or a scene that cannot play its speech). `shot_planner.enforce_dialogue_coverage` then rewrites a scene whose shots do not speak every line as `<d>` speech, and `rebalance_speech_durations` moves time to the clips whose lines need it. Speech time is one model everywhere (`dialogue.speaking_seconds`: words ÷ 2.5 plus a breath per line, at most 75% of a scene or a clip). Documentaries keep the narration-only scene shape — see `docs/features/MOVIE_DIALOGUE.md`
+3. Select it by name as the scene, master script or shots director in the Web UI's new-project dialog (subdirectory paths like `asmr/asmr_glass_cutting` work)
+4. Story generation is staged: stage 1 writes a master script with a `master_script` director (`directors/master_script/<family>/default.md`; `resolve_master_script_director` prefers an explicit choice, then `<family>/<name>`, then `<family>/default`, then `documentary/default`), stage 2 breaks it into scenes with the selected scene director — the scene stage is authoritative for `title`/`style`. A director can ship its own master-script layer as `directors/master_script/<family>/<director>.md`: it takes precedence over the family default and normally includes it, so the screenplay itself is written in that director's voice (`movie/marvel_action` ships one). `build_story` composes both stages with an identical LLM call sequence
+5. Movie stories are **screenplays with a dialogue layer**: the master-script stage is dialogue-first, the scene stage uses the movie-family `movie/_base/_output_format.md` (an include resolves to a same-folder file before the type-root one), and every scene carries `dialogue: [{speaker, line, delivery}]`. Budgets come from `{DIALOGUE_WORD_COUNT}` / `{NARRATION_WORD_COUNT}` (`MOVIE_DIALOGUE_SHARE` / `MOVIE_NARRATION_SHARE`). Because models cannot be trusted with word counts or dialogue language, `story_engine` checks the result deterministically: the dialogue language named in the idea (`detect_dialogue_language` → `{DIALOGUE_LANGUAGE}`, with a translation pass when the script is wrong) and `fit_story_dialogue` (too few lines, or a scene that cannot play its speech). `shot_planner.enforce_dialogue_coverage` then rewrites a scene whose shots do not speak every line as `<d>` speech, and `rebalance_speech_durations` moves time to the clips whose lines need it. Speech time is one model everywhere (`dialogue.speaking_seconds`: words ÷ 2.5 plus a breath per line, at most 75% of a scene or a clip). Documentaries keep the narration-only scene shape — see `docs/features/MOVIE_DIALOGUE.md`
 
 Director layout:
 
 ```
 directors/
-├── story/
+├── master_script/       # stage 1 — per-family master script prompts
+│   ├── documentary/     # default.md
+│   └── movie/           # default.md (+ _base/screenplay.md shared rules), marvel_action.md
+├── scenes/              # stage 2 — the old `story/` tree, renamed
 │   ├── asmr/            # ASMR glass cutting
 │   ├── documentary/     # default, netflix/youtube documentary, historical, _base/_contexts/_styles
-│   ├── movie/           # action, horror, comedy, drama, sci-fi, thriller, … + _base/_contexts/_styles (screenplay + scene dialogue schema)
+│   ├── movie/           # action, horror, comedy, drama, sci-fi, thriller, marvel_action, … + _base/_contexts/_styles (screenplay + scene dialogue schema)
 │   └── then_vs_now/     # FLFI2V comparative storytelling
 └── shots/
     ├── base/            # base_shots_standard, base_shots_r2v, base_shots_r2v_singularity, base_shots_t2v
-    ├── cameras/         # gopro, disney/ghibli/pixar animation, imax, horror, rockstar
-    ├── contexts/        # visual context packs (greek, roman, indus, gta6, prehistoric, …)
-    ├── soundfx/         # soundfx_default
+    ├── cameras/         # gopro, disney/ghibli/pixar animation, imax, horror, rockstar, marvel
+    ├── contexts/        # visual context packs (greek, roman, indus, gta6, prehistoric, superhero universe, …)
+    ├── soundfx/         # soundfx_default, soundfx_marvel
     ├── styles/          # artistic, ghibli, horror, pixar, vlog, …
     └── videoprompt/     # videoprompt_minimax_h3 (prompt rules; r2v and r2v_singularity variants for full-reference formats)
 ```

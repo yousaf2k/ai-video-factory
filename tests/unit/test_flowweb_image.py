@@ -473,6 +473,23 @@ def test_wait_skips_tile_claimed_by_sibling(tmp_path, monkeypatch):
     assert got is None  # kept waiting, never saved the (claimed) tile
 
 
+def test_card_matcher_requires_title_evidence():
+    """Projects-tab cards render as image-only anchors (empty inner_text,
+    title in the aria-label). An anchor with no title text at all must never
+    match — clicking it registered whichever project was the first card."""
+    target = fsub._normalize_text('Eleven Steps — A Last Day Promise - project_20261220_005245')
+    # image-only anchor of ANOTHER project (the bug): no text, foreign aria
+    assert fsub._card_matches_title('', 'open project: mitti de baway the dhol', target) is False
+    # correct card via aria-label
+    assert fsub._card_matches_title(
+        '', 'open project: eleven steps a last day promise - project_20261220_005245', target)
+    # legacy text-carrying card
+    assert fsub._card_matches_title(
+        'eleven steps a last day promise - project_20261220_005245', '', target)
+    # completely empty candidate
+    assert fsub._card_matches_title('', '', target) is False
+
+
 def test_generic_sheet_label_never_cross_claims():
     """Parallel character sheets share all boilerplate, so Flow's generic
     summaries ('Character reference sheet creation', '... character
@@ -645,6 +662,55 @@ def test_wait_sole_candidate_without_siblings_accepted_fast(tmp_path, monkeypatc
         workspace_key='ws', output_path=str(tmp_path / 'g.png'))
     assert got and got['src'] == generic['src']
     assert clock.t < 1000 + 30, "must be accepted long before the timeout"
+
+
+def test_queued_phase_never_adopts_matching_sibling(tmp_path, monkeypatch):
+    """Regression (parallel workers): image 1 still queued while image 2 — a
+    sibling shot of the SAME scene, so its label word-matches our prompt —
+    finishes first. The match used to win the prompt-match race and image 2
+    was downloaded into image 1's slot mid-progress. While our queued tile is
+    visible, nothing may be adopted; we wait and download only our own."""
+    monkeypatch.setattr(config, 'OUTPUT_DIR', str(tmp_path))
+    _install_clock(monkeypatch)
+    lookalike = {'src': 'https://flow.google.com/asb/sib2', 'w': 1600, 'h': 900,
+                 'label': 'lighthouse on a cliff during a storm'}
+    placeholder = {'src': '', 'w': 0, 'h': 0, 'label': PROMPT}
+    queued = {'ready': [dict(lookalike)], 'busy': [dict(placeholder)], 'failedCount': 0}
+    rendering = {'ready': [dict(OWN)], 'busy': [], 'failedCount': 0}
+    results = [queued] * 2 + [rendering] * 3
+    with mock.patch.object(fsub, '_other_workers_active', return_value=True):
+        got = fsub._wait_for_new_image(
+            _wait_page(results), [], PROMPT, 60,
+            workspace_key='ws', output_path=str(tmp_path / 'own.png'))
+    assert got and got['src'] == OWN['src']
+    import json
+    claims = json.load(open(fsub._tile_claims_path(), encoding='utf-8'))
+    assert 'https://flow.google.com/asb/sib2' not in claims, \
+        "the sibling's finished tile must never be claimed from the queued phase"
+
+
+def test_sibling_completion_disables_placeholder_transition(tmp_path, monkeypatch):
+    """Our placeholder vanished and exactly one generic fresh tile appeared —
+    but a sibling's tile had already finished while we were queued, so that
+    fresh tile may be the sibling's. The transition shortcut must stay off
+    (only a real prompt match may claim anything)."""
+    monkeypatch.setattr(config, 'OUTPUT_DIR', str(tmp_path))
+    clock = _install_clock(monkeypatch, start=3000.0)
+    placeholder = {'src': '', 'w': 0, 'h': 0, 'label': PROMPT}
+    generic_fresh = {'src': 'https://flow.google.com/asb/gen2', 'w': 1600, 'h': 900,
+                     'label': 'generated image'}
+    queued = {'ready': [dict(SIB)], 'busy': [dict(placeholder)], 'failedCount': 0}
+    fresh = {'ready': [dict(generic_fresh)], 'busy': [], 'failedCount': 0}
+    results = [queued] + [fresh] * 6
+    with mock.patch.object(fsub, '_other_workers_active', return_value=True):
+        got = fsub._wait_for_new_image(
+            _wait_page(results), [], PROMPT, 12,
+            workspace_key='ws', output_path=str(tmp_path / 'x.png'))
+    assert got is None, "the ambiguous fresh tile must not be adopted"
+    import json
+    if os.path.exists(fsub._tile_claims_path()):
+        claims = json.load(open(fsub._tile_claims_path(), encoding='utf-8'))
+        assert 'https://flow.google.com/asb/gen2' not in claims
 
 
 # ── Wrapper argv plumbing ────────────────────────────────────────────────────

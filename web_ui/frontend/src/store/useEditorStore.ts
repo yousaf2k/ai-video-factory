@@ -88,6 +88,7 @@ export const useEditorStore: any = create<EditorState>((set: any) => ({
     { id: 'v1', name: 'Video 1', type: 'video', order: 1, isVisible: true, isMuted: false },
     { id: 'a1', name: 'Narration', type: 'audio', order: 2, isMuted: false, volume: 1 },
     { id: 'a2', name: 'BGM / SFX', type: 'audio', order: 3, isMuted: false, volume: 1 },
+    { id: 'a3', name: 'Dialogue', type: 'audio', order: 4, isMuted: false, volume: 1 },
   ],
   clips: [],
   selectedClipId: null,

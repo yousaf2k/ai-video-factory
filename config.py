@@ -651,6 +651,7 @@ if os.path.exists(_video_workflow_dir):
                     _seed_candidates = []
                     _primitive_float_candidates = []
                     _ref_image_nodes = []  # [(index, node_id)] from [ref_N] title tags
+                    _ref_audio_nodes = []  # [(index, node_id)] from [ref_audio_N] title tags (H3 voice refs, Phase 5)
                     _image_in_tagged = []  # node IDs from [image_in] title tags, in JSON order
                     _is_r2v = False        # MiniMax H3 Reference-to-Video workflow
 
@@ -686,7 +687,13 @@ if os.path.exists(_video_workflow_dir):
                         if _class_type == "MiniMaxH3ReferenceToVideo":
                             _video_gen_candidates.insert(0, _n_id)
                             _is_r2v = True
-                        if _title.startswith("[ref_"):
+                        if _title.startswith("[ref_audio_"):
+                            # MiniMax H3 audio reference slots (Phase 5 voice
+                            # attachment) — distinct from [ref_N] image slots
+                            _tag_ref_audio = re.match(r"\[ref_audio_(\d+)\]", _title)
+                            if _tag_ref_audio:
+                                _ref_audio_nodes.append((int(_tag_ref_audio.group(1)), _n_id))
+                        elif _title.startswith("[ref_"):
                             _tag_ref = re.match(r"\[ref_(\d+)\]", _title)
                             if _tag_ref:
                                 _ref_image_nodes.append((int(_tag_ref.group(1)), _n_id))
@@ -818,6 +825,13 @@ if os.path.exists(_video_workflow_dir):
                             _detected_wf["reference_image_node_ids"] = [nid for _, nid in _ref_image_nodes]
                         elif _load_image_candidates:
                             _detected_wf["reference_image_node_ids"] = list(_load_image_candidates)
+                        # Audio reference slots ([ref_audio_N], Phase 5 voice
+                        # attachment) — present only once the H3 node gains
+                        # ref_audios.ref_audio_N inputs and the workflow wires
+                        # the loaders
+                        if _ref_audio_nodes:
+                            _ref_audio_nodes.sort()
+                            _detected_wf["reference_audio_node_ids"] = [nid for _, nid in _ref_audio_nodes]
                         _detected_wf.pop("load_image_node_id", None)
                         _detected_wf.pop("load_image_first_node_id", None)
                         _detected_wf.pop("load_image_last_node_id", None)
@@ -1437,6 +1451,17 @@ if os.path.exists(_tts_workflow_dir):
                 # API JSON format
                 _wf_nodes = _wf_raw
 
+            # Voice-reference family (character voice test/encode, the
+            # multi-speaker dialogue workflow) is NOT a plain TTS workflow —
+            # it saves encoded Drama3 voices on every run. It is driven by
+            # config.VOICE_REFERENCE_WORKFLOWS instead.
+            _all_titles = " ".join(
+                (n.get("_meta", {}).get("title", "") or "").lower()
+                for n in _wf_nodes.values() if isinstance(n, dict))
+            if any(tag in _all_titles for tag in
+                   ("[voice_save]", "[voice_test_text]", "[voice_slot_", "[ref_audio_in]")):
+                continue
+
             _text_node_id = None
             _save_node_id = None
             _seed_node_id = None
@@ -1512,6 +1537,71 @@ if not os.path.exists(TTS_WORKFLOWS.get("default", {}).get("workflow_path", ""))
         if _wf_key != "default" and os.path.exists(_wf_cfg.get("workflow_path", "")):
             TTS_WORKFLOWS["default"] = _wf_cfg
             break
+
+# ==========================================
+# DIALOGUE AUDIO CONFIGURATION
+# ==========================================
+# Dialogue audio renders a scene's scripted dialogue (scene["dialogue"]) as
+# speech. Providers: "comfyui" (Drama3 multi-speaker workflow with character
+# voice references), "local" (edge-tts, one call per line), "elevenlabs"
+# (one call per line).
+DIALOGUE_TTS_METHOD = os.getenv("DIALOGUE_TTS_METHOD", "comfyui")
+
+# Drama3 "speakers" take mode: "auto" resolves by speaker count (multi-speaker
+# scenes take "one take per speaker", single-speaker scenes "one take per
+# line"); the other values are passed straight to the node.
+DIALOGUE_SPEAKERS_MODE = os.getenv("DIALOGUE_SPEAKERS_MODE", "auto")
+
+# Drama3 voice_guidance — keeps connected voice slots apart when several
+# speakers are wired (about 2x render time). 0 = node default.
+DIALOGUE_VOICE_GUIDANCE = float(os.getenv("DIALOGUE_VOICE_GUIDANCE", "1.0"))
+
+# Silence inserted between dialogue lines when per-line clips are stitched
+# into the scene file (matches dialogue.DIALOGUE_PAUSE_SECONDS).
+DIALOGUE_LINE_GAP = float(os.getenv("DIALOGUE_LINE_GAP", "0.6"))
+
+# Voice-reference workflows (workflow/voice/): character test voices, uploaded
+# reference encoding, and the multi-speaker dialogue workflow with Drama3
+# voice slots. Node IDs are title-tagged in the JSONs ([voice_test_text],
+# [ref_audio_in], [voice_transcript], [voice_save], [voice_slot_N]).
+VOICE_REFERENCE_WORKFLOWS = {
+    "test": {
+        "workflow_path": resolve_path("workflow/voice/drama3_voice_test.json"),
+        "text_node_id": "4",          # [voice_test_text] — sample line text
+        "transcript_node_id": "7",    # [voice_transcript] — cue-free transcript
+        "seed_node_id": "4",          # [seed]
+        "save_node_id": "6",          # [audio_out] — the test clip
+        "voice_save_node_id": "8",    # [voice_save] — encoded Drama3 voice
+        "description": "Generate a character test voice and encode it as a Drama3 voice"
+    },
+    "encode": {
+        "workflow_path": resolve_path("workflow/voice/drama3_voice_encode.json"),
+        "ref_audio_node_id": "4",     # [ref_audio_in] — uploaded reference clip
+        "voice_save_node_id": "8",    # [voice_save]
+        "description": "Encode an uploaded voice reference clip as a Drama3 voice"
+    },
+    "dialogue": {
+        "workflow_path": resolve_path("workflow/voice/drama3_dialogue.json"),
+        "text_node_id": "4",          # [tts_text]
+        "save_node_id": "7",          # [audio_out]
+        "seed_node_id": "4",          # [seed]
+        "voice_slot_node_ids": {"0": "10", "1": "11", "2": "12", "3": "13", "4": "14"},
+        "description": "Multi-speaker Drama3 dialogue with per-speaker voice slots"
+    }
+}
+
+# REF2VIDEO voice attachment (Phase 5): attach a character voice reference or
+# a dialogue-line audio to a shot's MiniMax H3 video generation. Inert until
+# the H3 node gains ref_audios.ref_audio_N inputs and the r2v workflow JSONs
+# carry [ref_audio_N]-tagged loaders (see docs/development/plans/
+# REF2VIDEO_MODE_PLAN.md, Q1/D5/D8).
+REF2VIDEO_VOICE_REFS = _env_bool("REF2VIDEO_VOICE_REFS", False)
+
+# Drama3 voice_guidance applied to narration when the Narrator's encoded voice
+# slot is wired — how strongly the take adheres to the reference voice (0 =
+# workflow default; 1.0 keeps the narration on the narrator's voice, ~2x
+# render time).
+NARRATOR_VOICE_GUIDANCE = float(os.getenv("NARRATOR_VOICE_GUIDANCE", "1.0"))
 
 # ==========================================
 # SOUNDFX CONFIGURATION
@@ -2033,6 +2123,11 @@ AGENT_LLM_MODEL = os.getenv("AGENT_LLM_MODEL", "").strip() or None
 # Max tool-call round trips per user message (keeps runaway loops bounded).
 AGENT_MAX_ITERATIONS = int(os.getenv("AGENT_MAX_ITERATIONS", "12"))
 
+# Times per user message the agent may nudge the model back on track when it
+# replies without a usable tool_call block (announced actions, leaked native
+# tool markup like DeepSeek's DSML, empty reply) instead of ending the turn.
+AGENT_MAX_NUDGES = int(os.getenv("AGENT_MAX_NUDGES", "3"))
+
 # Folder with agent SKILL.md files the agent can load at runtime.
 AGENT_SKILLS_DIR = os.path.join(PROJECT_ROOT, os.getenv("AGENT_SKILLS_DIR", "agent_skills").strip().strip('/\\'))
 
@@ -2076,6 +2171,11 @@ LLM_STREAM_TO_CONSOLE = os.getenv("LLM_STREAM_TO_CONSOLE", "true").strip().lower
 # the final URL, redacted headers and the exact JSON body (incl. thinking
 # fields) into llm_io.log and the llm_calls.jsonl entry (Logs page detail).
 LOG_LLM_RAW_REQUESTS = os.getenv("LOG_LLM_RAW_REQUESTS", "true").strip().lower() in ("1", "true", "yes", "on")
+
+# Prevent the OS from going to sleep while generation work runs: queued
+# renders, LLM calls and shot planning hold an OS keep-awake request
+# (Windows SetThreadExecutionState on a keeper thread). Default: true.
+KEEP_SYSTEM_AWAKE = os.getenv("KEEP_SYSTEM_AWAKE", "true").strip().lower() in ("1", "true", "yes", "on")
 
 # ==========================================
 # THINKING LEVEL CONFIGURATION (user configurable in Settings)

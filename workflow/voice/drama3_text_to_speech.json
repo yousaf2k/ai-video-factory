@@ -40,6 +40,10 @@
       "model": [
         "2",
         0
+      ],
+      "voices.voice0": [
+        "10",
+        0
       ]
     },
     "class_type": "Drama3Generate",
@@ -83,6 +87,16 @@
       "title": "Save Audio (Advanced) [audio_out]",
       "cnr_id": "comfy-core",
       "ver": "0.47.0"
+    }
+  },
+  "10": {
+    "inputs": {
+      "voice": ""
+    },
+    "class_type": "Drama3LoadVoice",
+    "_meta": {
+      "title": "Narrator Voice (optional) [voice_in]",
+      "aux_id": "PedroMarinhoDev/ComfyUI-Drama3"
     }
   }
 }

@@ -511,9 +511,38 @@ def compile_workflow(template, shot, video_length_seconds=None, workflow_config=
             wf.pop(ref_node_ids[i], None)
         if reference_images:
             logger.info(f"[R2V] Attached {attached} reference image(s) into {len(ref_node_ids)} wired slots")
-        if reference_audios or reference_videos:
-            logger.warning("[R2V] Audio/video reference inputs are not wired in this workflow yet - "
-                           "skipping (requires the updated MiniMax H3 node)")
+
+    # ==========================================
+    # R2V AUDIO REFERENCE SLOTS (Phase 5 voice attachment)
+    # ==========================================
+    # [ref_audio_N]-tagged loaders fill from reference_audios (a character
+    # voice reference or dialogue-line audio); unfilled slots are pruned like
+    # image slots. The H3 node gains ref_audios.ref_audio_N inputs only in its
+    # updated build — when the workflow carries no [ref_audio_N] nodes, an
+    # attachment request logs and is skipped cleanly.
+    is_ref2video_for_audio = bool((workflow_config or {}).get("is_ref2video"))
+    ref_audio_node_ids = (workflow_config or {}).get("reference_audio_node_ids") or []
+    if is_ref2video_for_audio and (reference_audios or reference_videos):
+        if not ref_audio_node_ids:
+            logger.warning("[R2V] Audio/video reference attachments requested but this workflow "
+                           "has no [ref_audio_N] slots wired yet (requires the updated MiniMax H3 "
+                           "node) — skipping")
+        else:
+            from core.comfy_client import prepare_comfyui_input_file
+            r2v_gen_node_ids = [nid for nid, n in wf.items()
+                                if isinstance(n, dict) and n.get("class_type") == "MiniMaxH3ReferenceToVideo"]
+            audio_attached = 0
+            for i, audio_path in enumerate(reference_audios or []):
+                if i >= len(ref_audio_node_ids):
+                    logger.warning(f"[R2V] {len(ref_audio_node_ids)} audio ref slots wired; dropping extra: {audio_path}")
+                    break
+                wf[ref_audio_node_ids[i]]["inputs"]["audio"] = prepare_comfyui_input_file(audio_path)
+                audio_attached += 1
+            for i in range(audio_attached, len(ref_audio_node_ids)):
+                for gen_nid in r2v_gen_node_ids:
+                    wf[gen_nid].get("inputs", {}).pop(f"ref_audios.ref_audio_{i}", None)
+                wf.pop(ref_audio_node_ids[i], None)
+            logger.info(f"[R2V] Attached {audio_attached} audio reference(s) into {len(ref_audio_node_ids)} wired slots")
 
     # Inject image path to LoadImage node if available
     # (never for r2v — its LoadImage nodes are reference slots, not a first frame)

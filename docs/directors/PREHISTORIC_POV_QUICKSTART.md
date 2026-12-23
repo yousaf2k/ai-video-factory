@@ -9,7 +9,7 @@ The `prehistoric_pov` directors create immersive **first-person dinosaur documen
 
 ### Generate a POV Dinosaur Documentary
 
-1. **Create a project** in the web UI with story director **prehistoric_pov** and
+1. **Create a project** in the web UI with scene director **prehistoric_pov** and
    shots director **prehistoric_pov**, then enter your idea —
    *"Time traveler encounters T-Rex in Cretaceous forest"*
 2. **Generate Story**, then generate images (hands visible in every shot) per scene/shot
@@ -83,7 +83,7 @@ See [PREHISTORIC_POV_GUIDE.md](PREHISTORIC_POV_GUIDE.md) for complete guide with
 
 ## Files Created
 
-- ✅ `directors/story/documentary/prehistoric_pov.md` (~301 lines)
+- ✅ `directors/scenes/documentary/prehistoric_pov.md` (~301 lines)
 - ✅ `directors/shots/prehistoric_pov.md` (~276 lines)
 - ✅ `docs/directors/PREHISTORIC_POV_GUIDE.md` (~617 lines)
 - ✅ `config.py` updated (added prehistoric_pov options)

@@ -62,10 +62,13 @@ Flow's project grid and the title-based card search works as a fallback:
 1. **First generation for a project**: opens `https://flow.google.com/` — since the December
    2026 redesign this lands on the unified prompt page, so the automation switches to its
    **Projects tab** (role=tab pill), searches the grid for a card with the project's title
-   (`a[href*="/project"]`), and clicks it if found; otherwise creates a new one via the tab's
-   **New project** button. A redirect to `/about` or `accounts.google.com` means the Google
-   login is gone — the run fails immediately with a clear message instead of timing out.
-   The resulting URL is registered for future runs.
+   (`a[href*="/project"]`; the grid renders image-only anchors whose title lives in the
+   `Open project: …` aria-label, so title-less cards are never clicked) and clicks it if
+   found; the landed URL is verified against the clicked card's href before it is
+   registered; otherwise a new one is created via the tab's **New project** button. A
+   redirect to `/about` or `accounts.google.com` means the Google login is gone — the run
+   fails immediately with a clear message instead of timing out. The resulting URL is
+   registered for future runs.
 2. **Subsequent generations**: navigate straight to the registered project URL (falls back to
    card-clicking if the registered project is gone).
 3. **No-title generations** (callers that don't pass a project title) share one self-healing
@@ -89,6 +92,12 @@ Flow's project grid and the title-based card search works as a fallback:
      (`_label_hints_for_prompt`, logged as `label hints for tile matching`) and the tile is
      matched against those (`hint-match 0.60`). ASCII-only prompts skip the LLM entirely.
      Two guards keep attribution honest under `FLOW_PROJECT_CONCURRENCY > 1`:
+     - **Queued-phase hold**: while OUR queued/progress tile (it carries the FULL prompt as
+       its label, score ≈ 1.0) is visible, our image cannot be finished yet — so nothing is
+       adopted, however well a finished tile's label matches. Parallel prompts of the same
+       scene share enough distinctive words to fake a match, and a sibling finishing first
+       used to be downloaded into our slot mid-progress. Tiles that finish during this phase
+       are recorded as known-sibling completions.
      - **Generic-label guard**: a label whose matched words are ALL sheet boilerplate
        (`character`, `reference`, `sheet`, `creation`, …) — e.g. Flow's summaries
        *"Character reference sheet creation"* or *"… character reference"* — scores 0.67-0.75
@@ -97,11 +106,16 @@ Flow's project grid and the title-based card search works as a fallback:
      - **Placeholder transition**: our queued tile carries the FULL prompt as its label
        (score ≈ 1.0 for us, ≈ 0.8 for a sibling). When it disappears and exactly one new
        unclaimed tile appears within a few seconds, that tile is ours
-       (`placeholder-transition`) — this recovers generically-summarized results.
+       (`placeholder-transition`) — this recovers generically-summarized results. The
+       shortcut is disabled when a sibling tile already finished during our queued phase:
+       the single fresh tile could be that sibling's, so only a real prompt match may claim
+       anything.
    - **Ownership under concurrency**: matched tiles are atomically claimed in
      `output/flow_tile_claims.json` (pid + timestamp); tiles claimed by a live sibling are
      skipped, a lost claim race means the tile was a sibling's and the worker keeps waiting.
-     With no sibling slot held, a single new tile is accepted even with a generic label.
+     With no sibling slot held, a single new tile is accepted even with a generic label —
+     unless a sibling completion was seen while we were queued, in which case only a
+     prompt-matching tile is accepted.
    - **Queued generations**: while a busy tile (progress %, 'Queued', shimmer) matching our
      prompt is visible *and the nominal timeout has expired*, the deadline extends in 60s
      increments up to `FLOWWEB_BUSY_WAIT_EXTEND` beyond `FLOWWEB_TIMEOUT` — heavily queued

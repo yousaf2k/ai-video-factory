@@ -1858,6 +1858,7 @@ export function ShotCard({
               appendImagePrompt: config.appendImagePrompt === "default" ? undefined : config.appendImagePrompt,
               generateSoundFX: config.generateSoundFX || false,
               noMusic: config.noMusic || false,
+              noDialog: config.noDialog || false,
               draftLowResVideo: config.draftLowResVideo || false,
               promptOverride: config.promptOverride?.trim() || undefined,
               resolution: config.resolution,
@@ -1867,6 +1868,7 @@ export function ShotCard({
               soundfxWorkflow: config.soundfxWorkflow,
               soundfxPrompt: config.soundfxPrompt,
               seed: config.seed === "" ? undefined : config.seed,
+              voiceRefMode: config.voiceRefMode,
             });
             setActiveTab("video");
             toast.info("Video regeneration started", {

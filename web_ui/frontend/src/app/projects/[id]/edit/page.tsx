@@ -15,7 +15,7 @@ import {
 import { getMediaUrl, cn } from "@/lib/utils";
 import { Image as ImageIcon, Video as VideoIcon } from "lucide-react";
 import { useProject } from "@/hooks/useProjects";
-import { useUpdateStory, useGenerateStory } from "@/hooks/useStory";
+import { useUpdateStory, useGenerateStory, useGenerateScenes } from "@/hooks/useStory";
 import { useShots, useReplanShots } from "@/hooks/useShots";
 import { useDirectors, useDirectorTree } from "@/hooks/useDirectors";
 import { SceneList } from "@/components/scenes/SceneList";
@@ -69,8 +69,8 @@ export default function ProjectEditPage() {
     };
   }, [directorTree]);
   
-  // Filter story directors based on project type
-  const filteredStoryDirectors = directors?.story?.filter((director: any) => {
+  // Filter scene directors based on project type
+  const filteredSceneDirectors = directors?.scenes?.filter((director: any) => {
     // story.project_type is only stamped for ThenVsNow/ASMR — fall back to
     // the metadata value saved at creation time.
     const projectType = project?.story?.project_type ?? project?.project_type;
@@ -106,6 +106,7 @@ export default function ProjectEditPage() {
 
   const updateStoryMutation = useUpdateStory(projectId);
   const generateStoryMutation = useGenerateStory(projectId);
+  const generateScenesMutation = useGenerateScenes(projectId);
   const replanShotsMutation = useReplanShots(projectId);
   const confirmDialog = useConfirmDialog();
 
@@ -126,7 +127,7 @@ export default function ProjectEditPage() {
   const [showAddSceneDialog, setShowAddSceneDialog] = useState(false);
 
   // Selection states
-  const [selectedStoryDirector, setSelectedStoryDirector] = useState("default");
+  const [selectedSceneDirector, setSelectedSceneDirector] = useState("default");
   const [selectedShotsDirector, setSelectedShotsDirector] = useState("default");
   const [shotsDirectorMode, setShotsDirectorMode] = useState<"predefined" | "custom">("predefined");
   const [selectedCamera, setSelectedCamera] = useState<string>("none");
@@ -184,6 +185,20 @@ export default function ProjectEditPage() {
       })
       .catch(console.error);
   }, []);
+
+  // Make sure the story carries the voice-only Narrator character (idempotent;
+  // no-op when one already exists). Only after the story has loaded.
+  useEffect(() => {
+    if (!projectId || !project?.story) return;
+    api
+      .ensureNarrator(projectId)
+      .then((res) => {
+        if (res.added) {
+          queryClient.invalidateQueries({ queryKey: ["project", projectId] });
+        }
+      })
+      .catch(() => {});
+  }, [projectId, project?.story, queryClient]);
 
   // Pre-fill the Re-plan Shots dialog from the project's saved shots director
   // (the value chosen at project creation / in project settings)
@@ -581,14 +596,31 @@ export default function ProjectEditPage() {
     }
   };
 
-  const handleRegenStory = async () => {
+  // Regenerate the scenes. Staged types (documentary/movie) with a saved
+  // master script run stage 2 only; otherwise fall back to the combined
+  // story call (ThenVsNow/ASMR, prompts-file, or no script yet).
+  const hasSavedScript = !!(story?.master_script || "").trim();
+  const editProjectType = project?.story?.project_type ?? project?.project_type;
+  const canRunScenesStage =
+    !project?.prompts_file &&
+    (editProjectType === undefined ||
+      editProjectType === ProjectType.Documentary ||
+      editProjectType === ProjectType.Movie);
+
+  const handleRegenScenes = async () => {
     try {
-      await generateStoryMutation.mutateAsync(selectedStoryDirector);
-      setShowRegenStoryModal(false);
-      toast.success("Story regenerated successfully.");
+      if (canRunScenesStage && hasSavedScript) {
+        await generateScenesMutation.mutateAsync(selectedSceneDirector);
+        setShowRegenStoryModal(false);
+        toast.success("Scenes regenerated from the master script.");
+      } else {
+        await generateStoryMutation.mutateAsync(selectedSceneDirector);
+        setShowRegenStoryModal(false);
+        toast.success("Story regenerated successfully.");
+      }
     } catch (error) {
-      console.error("Failed to generate story:", error);
-      toast.error(getApiErrorMessage(error, "Failed to generate story. Please try again."));
+      console.error("Failed to regenerate scenes:", error);
+      toast.error(getApiErrorMessage(error, "Failed to generate scenes. Please try again."));
     }
   };
 
@@ -798,7 +830,7 @@ export default function ProjectEditPage() {
         <TabsList className="grid w-full max-w-md grid-cols-2">
           <TabsTrigger value="story" className="flex items-center gap-2">
             <BookOpen className="w-4 h-4" />
-            Story
+            Scenes
           </TabsTrigger>
           <TabsTrigger value="shots" className="flex items-center gap-2">
             <Film className="w-4 h-4" />
@@ -880,6 +912,22 @@ export default function ProjectEditPage() {
                         }}
                         className="mt-1 min-h-[48px] text-sm"
                         placeholder="e.g. Tired man in his late thirties, low husky voice, slow breathless delivery, rural Punjabi accent"
+                      />
+                    </div>
+                    <div className="mb-3">
+                      <label className="text-xs text-muted-foreground">
+                        TTS Voice (edge-tts / ElevenLabs name for dialogue audio — Drama3 uses the encoded voice reference instead)
+                      </label>
+                      <Input
+                        value={character.tts_voice || ""}
+                        onChange={(e) => {
+                          const newCharacters = [...(story.characters || [])];
+                          newCharacters[idx] = { ...newCharacters[idx], tts_voice: e.target.value };
+                          setStory({ ...story, characters: newCharacters });
+                          setHasChanges(true);
+                        }}
+                        className="mt-1 h-8 text-sm"
+                        placeholder="e.g. ur-PK-AsadNeural or premade/adam (empty = project default)"
                       />
                     </div>
                     <CharacterReferenceUpload
@@ -1092,10 +1140,10 @@ export default function ProjectEditPage() {
                 <button
                   onClick={() => setShowRegenStoryModal(true)}
                   className="flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 border border-blue-500/20 rounded-md hover:bg-blue-500/10 transition-colors text-blue-500 shadow-sm"
-                  title="Generate entire story using an AI director"
+                  title="Generate the scenes from an AI director"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
-                  Generate Story
+                  Generate Scenes
                 </button>
               </div>
             </div>
@@ -1118,7 +1166,7 @@ export default function ProjectEditPage() {
             ) : (
               <div className="p-8 bg-muted/50 rounded-lg border border-dashed border-border text-center">
                 <p className="text-muted-foreground mb-4">
-                  No scenes yet. Add your first scene manually, or use "Generate Story" to build the whole story with an AI director.
+                  No scenes yet. Add your first scene manually, or use "Generate Scenes" to build the whole story with an AI director.
                 </p>
                 <Button onClick={openAddSceneDialog} variant="outline" className="gap-2">
                   <Plus className="w-4 h-4" />
@@ -1179,7 +1227,7 @@ export default function ProjectEditPage() {
               characters={project?.story?.characters}
               props={project?.story?.props}
               aspectRatio={project?.aspect_ratio || "16:9"}
-              projectDirector={project?.story_director}
+              projectDirector={project?.scene_director}
             />
           </div>
 
@@ -1196,7 +1244,7 @@ export default function ProjectEditPage() {
         </TabsContent>
       </Tabs>
 
-      {/* Generate Story Modal */}
+      {/* Generate Scenes Modal */}
       {showRegenStoryModal && (
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
           <div className="bg-background rounded-lg shadow-xl max-w-md w-full p-6 relative">
@@ -1207,18 +1255,19 @@ export default function ProjectEditPage() {
               <X className="w-5 h-5" />
             </button>
 
-            <h2 className="text-xl font-semibold mb-4">Generate Story</h2>
+            <h2 className="text-xl font-semibold mb-4">Generate Scenes</h2>
             <p className="text-sm text-muted-foreground mb-6">
-              This will overwrite your current story structure. This action
-              cannot be undone.
+              {canRunScenesStage && hasSavedScript
+                ? "This rebuilds the scenes from the project's master script and overwrites the current scenes, cast, title and style. This action cannot be undone."
+                : "This will overwrite your current story structure. This action cannot be undone."}
             </p>
 
             <div className="space-y-4">
               <MultiDirectorSelector
-                availableDirectors={filteredStoryDirectors}
-                selectedValue={selectedStoryDirector}
-                onChange={setSelectedStoryDirector}
-                label="Select Story Building Blocks"
+                availableDirectors={filteredSceneDirectors}
+                selectedValue={selectedSceneDirector}
+                onChange={setSelectedSceneDirector}
+                label="Select Scene Building Blocks"
               />
             </div>
 
@@ -1230,11 +1279,11 @@ export default function ProjectEditPage() {
                 Cancel
               </Button>
               <Button
-                onClick={handleRegenStory}
-                disabled={generateStoryMutation.isPending}
+                onClick={handleRegenScenes}
+                disabled={generateStoryMutation.isPending || generateScenesMutation.isPending}
                 className="flex items-center gap-2"
               >
-                {generateStoryMutation.isPending ? (
+                {generateStoryMutation.isPending || generateScenesMutation.isPending ? (
                   <>
                     <RefreshCw className="w-4 h-4 animate-spin" />
                     Regenerating...

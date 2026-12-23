@@ -342,11 +342,11 @@ async def get_directors():
         # List all directors
         all_directors = list_directors()
 
-        # Group by type
-        directors_by_type = {
-            "story": [],
-            "shots": [],
-        }
+        # Group by type: one director type per pipeline stage. `story` is the
+        # pre-rename name of `scenes` and stays as a deprecated alias of the
+        # same list, for clients written before the rename.
+        from core.director_loader import DIRECTOR_TYPES
+        directors_by_type = {director_type: [] for director_type in DIRECTOR_TYPES}
 
         for director_info in all_directors:
             director_type = director_info.get("type", "unknown")
@@ -367,6 +367,8 @@ async def get_directors():
                 if category:
                     item["category"] = category
                 directors_by_type[director_type].append(item)
+
+        directors_by_type["story"] = directors_by_type["scenes"]
 
         # Sort alphabetically by name
         for director_type in directors_by_type:
@@ -444,6 +446,9 @@ async def get_config():
             "available_music_workflows": list(getattr(config, 'MUSIC_WORKFLOWS', {}).keys()),
             "available_tts_workflows": list(getattr(config, 'TTS_WORKFLOWS', {}).keys()),
             "music_generation_mode": getattr(config, 'MUSIC_GENERATION_MODE', 'comfyui'),
+            # H3 voice attachment (Phase 5) — the dialog only offers the
+            # tri-state option when the flag is on
+            "ref2video_voice_refs": getattr(config, 'REF2VIDEO_VOICE_REFS', False),
             # Thinking/reasoning levels per provider (drives the Settings dropdown
             # + custom level input; THINKING_CONFIG_FIELDS maps provider -> field).
             # Options are filtered to the levels each provider's configured model

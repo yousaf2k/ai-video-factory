@@ -31,9 +31,9 @@ Open http://localhost:3000 in your browser (or just run `launch_ui.bat`). Workfl
 
 ### Step 4: Create a Project and Generate
 1. Click **New Project** and enter your idea, e.g. `A futuristic city at sunset with flying cars`
-2. Pick a story director and a shots director
+2. Pick a scene director (and optionally a master script director) and a shots director
 3. Choose your shot count/length, resolution, and aspect ratio
-4. Generate the story, then let the pipeline create scenes, shots, images, and videos
+4. Generate the master script, review or edit it, generate the scenes, then let the pipeline create shots, images and videos — or tick the automatic options and let it run
 
 ## What Happens
 
