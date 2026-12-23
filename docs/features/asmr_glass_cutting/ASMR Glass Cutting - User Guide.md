@@ -17,7 +17,7 @@ The ASMR Glass Cutting project type generates cinematic ASMR videos of glass scu
 ## Usage Examples
 
 Enter these idea texts in the new-project dialog with the `asmr/asmr_glass_cutting`
-story director selected (see [Web UI Usage](#web-ui-usage) below).
+scene director selected (see [Web UI Usage](#web-ui-usage) below).
 
 ### Specific Objects
 
@@ -96,7 +96,7 @@ All generated prompts follow the glass sculpture style:
 ## Web UI Usage
 
 1. Create a new project
-2. Select story director: `asmr/asmr_glass_cutting`
+2. Select scene director: `asmr/asmr_glass_cutting`
 3. Enter your idea: "create videos of tropical fruits"
 4. Set the shot duration / aspect ratio if you want something other than the defaults
 5. Click "Generate Story"

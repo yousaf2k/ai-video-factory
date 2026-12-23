@@ -96,6 +96,148 @@ def shot_dialogue(shot):
     return [m.strip() for m in _DIALOGUE_TAG_RE.findall(shot.get("video_prompt") or "")]
 
 
+# A trailing delivery cue at the end of a line ("... intrigue. He says in an
+# off-screen voiceover while his lips remain completely closed:") — the span
+# after the last sentence boundary that reaches a line-final colon. (Matching
+# is leftmost, but the no-terminators span can only bridge the LAST boundary,
+# so this always anchors on the cue's opening sentence break.)
+_CUE_TAIL_RE = re.compile(r"(?s)(?<=[.!?…])[^.!?…]*:$")
+
+
+def _strip_cue_tail(text):
+    """Cut a trailing cue ("... He says ... closed:") from a line's prose.
+
+    Returns the line up to the last sentence boundary; an empty string when
+    the whole line is the cue (no earlier sentence to fall back to).
+    """
+    match = _CUE_TAIL_RE.search(text)
+    if match:
+        return text[:match.start()].rstrip()
+    return ""
+
+
+# "(S1)"-style speaker ids — stripped inline (the surrounding prose stays;
+# dropping whole sentences over a tag erased real scene content, e.g. camera
+# moves that merely mention the Narrator)
+_SPEAKER_TAG_RE = re.compile(r"\s*\(\s*[Ss]\s*\d+\s*\)")
+
+# Sentences that are actually ABOUT a voice ("an off-screen adult male voice
+# ...; voice: Deep, smooth...", "He says in an off-screen voiceover: ...",
+# "The voice of Chi She: deep and raspy."). Once the <d> speech is gone these
+# still tell H3 a voice exists — and it will vocalize something — so the
+# "No Dialog" strip drops them. A sentence that merely names or describes the
+# Narrator visually is kept: prose beats a phantom voice hint.
+_VOICE_HINT_RE = re.compile(
+    r"\boff[\s-]*screen\b"    # off-screen voice(over) mentions
+    r"|\bvoice\s*:\s"         # "...; voice: Deep, smooth, ..."
+    r"|\bvoice[- ]?overs?\b"
+    r"|\bthe voice of\b",     # the composer's bound-voice lines
+    re.IGNORECASE,
+)
+# The bare word "voice(s)" — removed inline from surviving prose so voice
+# descriptors ("deep, smooth, suspenseful male voice, measured pace") stop
+# nudging H3 toward vocalizing. "voice-timbre" (the <Audio> reference lines)
+# is protected by the hyphen guards.
+_BARE_VOICE_RE = re.compile(r"(?<![\w-])voices?(?![-\w])", re.IGNORECASE)
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
+
+
+def _drop_voice_sentences(line):
+    """Remove voice-defining sentences from a line of prompt prose."""
+    kept = [s for s in _SENTENCE_SPLIT_RE.split(line)
+            if not _VOICE_HINT_RE.search(s)]
+    return " ".join(kept).strip()
+
+
+def strip_speech_tags(text):
+    """Remove every ``<d>...</d>`` speech block from a prompt.
+
+    Used by the "No Dialog" video option: MiniMax H3 speaks each ``<d>``
+    block on the clip, so stripping them keeps the render silent and lets
+    the user's own generated/uploaded dialogue audio carry the speech.
+    A no-op for prompts without speech blocks.
+
+    Also removed, because they still tell H3 a voice exists: delivery cues
+    that introduced a block ("He says in an off-screen voiceover while his
+    lips remain completely closed:") and voice-defining sentences ("an
+    off-screen adult male voice ...; voice: Deep, smooth...", "The voice of
+    ..."). ``(S1)``-style speaker-id tags are stripped inline while the
+    prose around them survives. A cue is only recognised when directly
+    adjacent to a ``<d>`` block, so section labels ("Camera:", "Audio:",
+    "overall_soundscape:") are never touched. When the block shared its
+    line with other prose (the composed r2v prompt keeps a whole
+    description on one line), only the trailing cue fragment is cut — the
+    prose survives.
+    """
+    if not text:
+        return text or ""
+    original = str(text)
+    # Empty every block (DOTALL spans multi-line ones) but keep the newlines
+    # the blocks occupied, so the per-line bookkeeping below stays aligned
+    emptied = _DIALOGUE_TAG_RE.sub(lambda m: "\n" * m.group(0).count("\n"), original)
+    lines = original.splitlines()
+    cleaned_lines = emptied.splitlines()
+    while len(cleaned_lines) < len(lines):
+        cleaned_lines.append("")
+
+    # Which original lines were part of a <d> block (multi-line blocks count
+    # every line they span)
+    part_of_block = []
+    depth = 0
+    for line in lines:
+        opens = len(re.findall(r"<d>", line, re.IGNORECASE))
+        closes = len(re.findall(r"</d>", line, re.IGNORECASE))
+        part_of_block.append(bool(depth or opens or closes))
+        depth = (depth + opens - closes) % 2
+
+    def _next_line_has_dialogue(idx):
+        """True when the next non-blank line carried a ``<d>`` block."""
+        for j in range(idx + 1, len(lines)):
+            if lines[j].strip():
+                return part_of_block[j]
+        return False
+
+    kept = []
+    for idx, line in enumerate(lines):
+        cleaned = re.sub(r"[ \t]{2,}", " ", cleaned_lines[idx]).strip()
+        if not cleaned:
+            if part_of_block[idx]:
+                # The block occupied this whole line — the line is gone
+                continue
+            kept.append("")  # preserve blank lines / paragraph breaks
+            continue
+        # "(S1)"-style speaker ids go, the prose around them stays
+        cleaned = re.sub(r"[ \t]{2,}", " ", _SPEAKER_TAG_RE.sub("", cleaned)).strip()
+        # Voice-defining sentences still promise H3 a voice — drop them
+        # before the cue bookkeeping (this may empty the whole line)
+        cleaned = _drop_voice_sentences(cleaned)
+        if not cleaned:
+            continue
+        if cleaned.endswith(":"):
+            if part_of_block[idx]:
+                # The block shared this line with prose: cut only the cue
+                # tail ("... intrigue. He says ... closed:") and keep the
+                # prose — the line itself must survive
+                cleaned = _strip_cue_tail(cleaned)
+                if not cleaned:
+                    continue
+            elif _next_line_has_dialogue(idx):
+                # A standalone cue line introducing the next line's block —
+                # drop it with the speech it announces
+                continue
+        # The bare word "voice" goes too: descriptors inside surviving prose
+        # ("deep, smooth, suspenseful male voice, measured pace") still nudge
+        # H3 toward vocalizing. Tidy the punctuation the removal leaves.
+        cleaned = _BARE_VOICE_RE.sub("", cleaned)
+        cleaned = re.sub(r"\s+,", ",", cleaned)
+        cleaned = re.sub(r",{2,}", ",", cleaned)
+        cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
+        kept.append(cleaned)
+    stripped = "\n".join(kept)
+    stripped = re.sub(r"\n{3,}", "\n\n", stripped)
+    return stripped.strip()
+
+
 def _strip_quotes(text):
     text = (text or "").strip()
     for a, b in (('“', '”'), ('‘', '’'), ('"', '"'), ("'", "'")):

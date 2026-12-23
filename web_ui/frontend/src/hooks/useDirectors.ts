@@ -37,6 +37,10 @@ export function useUpdateConfig() {
     mutationFn: (request: UpdateGlobalConfigRequest) => api.updateConfig(request),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['config'] });
+      // The default ComfyUI server (URL / dirs / concurrency) mirrors .env,
+      // so a config save changes it too — refresh every cached copy so
+      // open dialogs and the servers panel see the new values immediately
+      queryClient.invalidateQueries({ queryKey: ['comfyui-servers'] });
     },
   });
 }

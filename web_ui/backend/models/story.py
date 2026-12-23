@@ -71,6 +71,14 @@ class Character(BaseModel):
     attire: Optional[str] = Field(default=None, description="Character attire")
     variants: Optional[List[CharacterVariant]] = Field(default=None, description="Alternate reference sheets (outfits, weapon states); a variant whose 'scenes' list contains a shot's scene replaces the base sheet there")
 
+    # Voice reference fields — a test voice generated on the character sheet
+    # or an uploaded clip, optionally encoded once as a Drama3 voice so every
+    # dialogue/narration render speaks with the same cloned voice
+    voice_reference_path: Optional[str] = Field(default=None, description="Relative path to the character's voice reference clip (voices/ dir)")
+    drama3_voice: Optional[str] = Field(default=None, description="Encoded Drama3 voice filename on the ComfyUI server (output/drama3_voices)")
+    tts_voice: Optional[str] = Field(default=None, description="TTS voice name for edge-tts/ElevenLabs dialogue audio")
+    voice_only: Optional[bool] = Field(default=None, description="Voice-only character (e.g. the Narrator): no appearance, sheets or variants — voice controls only")
+
     # Legacy stories store the character's scene_id as a number — coerce to text
     _coerce_scene = scene_id_validator('scene_id')
 
@@ -164,8 +172,23 @@ class UpdateStoryRequest(BaseModel):
 
 
 class RegenerateStoryRequest(BaseModel):
-    """Request to regenerate story"""
-    director: str = Field(default="default", description="New director to use")
+    """Request to regenerate story (both stages in one call)"""
+    director: str = Field(default="default", description="Scene director to use")
+
+
+class GenerateScriptRequest(BaseModel):
+    """Request to generate the master script (story stage 1)"""
+    director: Optional[str] = Field(default=None, description="Master script director id; omitted/empty uses the project's choice, then the scene director's family default")
+
+
+class UpdateMasterScriptRequest(BaseModel):
+    """Request to edit the project's master script (story stage 1)"""
+    master_script: str = Field(..., min_length=1, description="The full master script text")
+
+
+class GenerateScenesRequest(BaseModel):
+    """Request to generate scenes from the saved master script (story stage 2)"""
+    director: Optional[str] = Field(default=None, description="Scene director id; omitted/empty uses the project's scene director")
 
 
 class GenerateSceneNarrationRequest(BaseModel):
@@ -200,6 +223,43 @@ class BatchGenerateNarrationRequest(BaseModel):
 class SelectSceneNarrationRequest(BaseModel):
     """Request to select active narration for a scene"""
     narration_path: str = Field(..., description="Relative path of the narration variation to set as active")
+
+
+class GenerateSceneDialogueRequest(BaseModel):
+    """Request to generate dialogue audio for a scene"""
+    tts_method: Optional[str] = Field(default=None, description="TTS method override: comfyui (Drama3), local (edge-tts), elevenlabs")
+    tts_workflow: Optional[str] = Field(default=None, description="Voice workflow override (comfyui; default: the 'dialogue' voice-reference workflow)")
+    voices: Optional[Dict[str, str]] = Field(default=None, description="Per-speaker TTS voice overrides for local/elevenlabs (speaker name -> voice)")
+    output_mode: Optional[str] = Field(default=None, description="'combined' (default) or 'per_line' (line clips + stitched scene file)")
+    speakers_mode: Optional[str] = Field(default=None, description="Drama3 take mode override (None/'auto' resolves by speaker count)")
+    voice_guidance: Optional[float] = Field(default=None, description="Drama3 voice_guidance override")
+    seed: Optional[int] = Field(default=None, description="Specific ComfyUI seed (None = sticky scene dialogue_seed, rolling a random one on first generation)")
+
+
+class BatchGenerateDialogueRequest(BaseModel):
+    """Request to batch generate dialogue audio for multiple scenes"""
+    scene_indices: List[str] = Field(..., description="List of scene_id labels from story.json (text; e.g. '1', '2', ...)")
+    tts_method: Optional[str] = None
+    tts_workflow: Optional[str] = None
+    voices: Optional[Dict[str, str]] = None
+    output_mode: Optional[str] = None
+    speakers_mode: Optional[str] = None
+    voice_guidance: Optional[float] = None
+    seed: Optional[int] = Field(default=None, description="Specific ComfyUI seed applied to every scene (None = per-scene sticky seeds)")
+
+    # Legacy callers send plain numbers — coerce to text labels
+    _coerce_indices = field_validator('scene_indices', mode='before')(coerce_scene_id_list)
+
+
+class SelectSceneDialogueRequest(BaseModel):
+    """Request to select active dialogue audio for a scene"""
+    dialogue_path: str = Field(..., description="Relative path of the dialogue variation to set as active")
+
+
+class GenerateCharacterVoiceRequest(BaseModel):
+    """Request to generate a test voice for a character (and encode it as a Drama3 voice)"""
+    sample_text: Optional[str] = Field(default=None, description="Override for the spoken sample line (bracket cues allowed; stripped from the encoding transcript)")
+    seed: Optional[int] = Field(default=None, description="Drama3 seed (None = keep the character's voice_seed when set, else fresh)")
 
 
 class BackgroundGenerationRequest(BaseModel):

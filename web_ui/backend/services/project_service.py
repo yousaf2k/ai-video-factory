@@ -188,7 +188,8 @@ class ProjectService:
         project_id, meta = self.project_manager.create_project(
             idea=request.idea,
             project_id=request.project_id,
-            story_director=request.story_director,
+            scene_director=request.scene_director,
+            master_script_director=request.master_script_director,
             shots_director=request.shots_director,
             total_duration=request.total_duration,
             aspect_ratio=request.aspect_ratio,
@@ -220,7 +221,7 @@ class ProjectService:
                 # Generate story with shots directly
                 story_json = build_story_then_vs_now(
                     movie_name=request.idea,
-                    director_name=request.story_director or "then_vs_now/then_vs_now",
+                    director_name=request.scene_director or "then_vs_now/then_vs_now",
                     target_length=request.total_duration,
                     aspect_ratio=request.aspect_ratio
                 )
@@ -277,7 +278,7 @@ class ProjectService:
                 # Generate story with shots directly
                 story_json = build_story_asmr_glass_cutting(
                     idea=request.idea,
-                    director_name=request.story_director or "asmr/asmr_glass_cutting",
+                    director_name=request.scene_director or "asmr/asmr_glass_cutting",
                     shot_duration=5,  # Default 5 seconds per shot
                     aspect_ratio=request.aspect_ratio
                 )
@@ -398,9 +399,13 @@ class ProjectService:
         if request.idea is not None:
             meta['idea'] = request.idea
 
-        if request.story_director is not None:
-            meta['story_director'] = request.story_director
-            meta.pop('story_agent', None)  # legacy key from before the director rename
+        if request.scene_director is not None:
+            meta['scene_director'] = request.scene_director
+            meta.pop('story_director', None)   # legacy keys from before the director rename
+            meta.pop('story_agent', None)
+
+        if request.master_script_director is not None:
+            meta['master_script_director'] = request.master_script_director
 
         if request.shots_director is not None:
             meta['shots_director'] = request.shots_director

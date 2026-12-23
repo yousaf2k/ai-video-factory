@@ -169,7 +169,9 @@ class RegenerateVideoRequest(BaseModel):
     soundfx_workflow: Optional[str] = Field(default=None, description="Override sound FX workflow")
     soundfx_prompt: Optional[str] = Field(default=None, description="Prompt override for sound FX generation")
     no_music: bool = Field(default=False, description="Strip the non_diegetic_music section from the H3 video prompt before generation")
+    no_dialog: bool = Field(default=False, description="Strip all <d>...</d> speech blocks from the H3 video prompt before generation")
     seed: Optional[int] = Field(default=None, description="Specific ComfyUI seed (None = sticky shot seed, rolling a random one on first generation)")
+    voice_ref_mode: Optional[str] = Field(default=None, description="Voice attachment for r2v generation: None/'none', 'character_voice' (the speaking character's voice reference) or 'dialog_audio' (the shot's dialogue-line audio). Requires REF2VIDEO_VOICE_REFS and a workflow with [ref_audio_N] slots")
 
 
 class BatchRegenerateRequest(BaseModel):
@@ -200,6 +202,7 @@ class BatchRegenerateRequest(BaseModel):
     soundfx_prompt: Optional[str] = Field(default=None, description="Prompt override for sound FX generation")
     generate_music: bool = Field(default=False, description="Also generate music for the selected shots")
     no_music: bool = Field(default=False, description="Strip the non_diegetic_music section from the H3 video prompts before generation")
+    no_dialog: bool = Field(default=False, description="Strip all <d>...</d> speech blocks from the H3 video prompts before generation")
     music_mode: Optional[str] = Field(default=None, description="Music generation mode: 'comfyui' or 'geminiweb'")
     music_workflow: Optional[str] = Field(default=None, description="Override music workflow (comfyui mode)")
     music_prompt: Optional[str] = Field(default=None, description="Prompt override for music generation")

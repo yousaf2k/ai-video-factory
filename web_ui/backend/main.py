@@ -47,6 +47,13 @@ async def lifespan(app: FastAPI):
     print("[DEBUG] Startup: Ensuring output directories exist")
     projects_dir = config.ABS_PROJECTS_DIR
     os.makedirs(projects_dir, exist_ok=True)
+
+    print("[DEBUG] Startup: Migrating legacy director keys")
+    try:
+        from core.project_manager import ProjectManager
+        ProjectManager(projects_dir=projects_dir).migrate_legacy_director_keys()
+    except Exception as sweep_err:
+        print(f"[WARN] Director-key migration skipped: {sweep_err}")
     
     print("[DEBUG] Startup: Importing get_generation_service")
     from web_ui.backend.services.generation_service import get_generation_service
@@ -130,6 +137,8 @@ app.add_middleware(PrivateNetworkMiddleware)
 # Include routers
 app.include_router(projects.router)
 app.include_router(stories.router)
+app.include_router(stories.script_router)
+app.include_router(stories.scenes_router)
 app.include_router(shots.router)
 app.include_router(config_api.router)
 app.include_router(comfyui.router)

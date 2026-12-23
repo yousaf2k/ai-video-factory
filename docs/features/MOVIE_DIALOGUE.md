@@ -6,7 +6,7 @@
 
 ## Overview
 
-Movie projects (`directors/story/movie/*`) are written as **screenplays with a dialogue layer**: the
+Movie projects (`directors/scenes/movie/*`) are written as **screenplays with a dialogue layer**: the
 characters' spoken lines are first-class story data, and the pipeline checks — deterministically —
 that they are in the right language, fit the film, and reach the shot prompts, where MiniMax H3
 renders them as lip-synced speech.
@@ -107,6 +107,12 @@ Models cannot count words reliably, so the budget is also given in lines, which 
 lines / 120 dialogue words. That is dialogue for roughly 40% of the running time, close to a real
 feature (60–80 spoken dialogue words per screen minute), and it leaves each clip room to act.
 
+A director can ship its own Pass-1 layer as `movie/_base/master_script_<director>.md`:
+`resolve_master_script_director` gives it precedence over the family's prompt, and it includes the
+shared `master_script` underneath its own rules — so the screenplay itself is written in that
+director's voice. `movie/marvel_action` ships one (see the
+[Marvel Action guide](../directors/MARVEL_ACTION_GUIDE.md)); every other movie director is unaffected.
+
 ### 3. Scenes with dialogue (`movie/_base/_output_format.md`)
 
 The movie family has its own scene schema. It sits in `movie/_base/`, so the movie base layers'
@@ -171,7 +177,7 @@ original story is kept.
 
 ### 6. Voice embedding (`core/r2v_composer.py`)
 
-The composer's voice-text embedding used to read only a bound `voice.text`, which no story director
+The composer's voice-text embedding used to read only a bound `voice.text`, which no scene director
 ever wrote — and planners paraphrase voices rather than copying them. It now falls back to
 `voice_type`, in shots where someone speaks, so a voice the planner lost is still inserted into
 `subject_definitions`. Silent shots keep their prompt unchanged, and a voice note is skipped when
@@ -189,8 +195,54 @@ it would push a prompt past the 7,000-character cap.
   rewrites only the words inside its `<d>` block — the `[Language]` tag and the rest of the prompt
   stay untouched; deleting a line removes the block. Lines cannot be added (each line maps to one
   existing block; a typed new line is reported as unsaved). See `web_ui/frontend/src/lib/shotDialogue.ts`.
-- **Characters** — a *Voice* field per character.
+- **Characters** — a *Voice* field per character, plus the **voice reference** controls (see below).
 - **Project page** — the scene list shows each scene's dialogue under the narration.
+
+## Character voices (Drama3 voice references)
+
+Every character (and the voice-only **Narrator**, added automatically to every story) can carry a
+**voice reference**: a short clip, generated as a test voice or uploaded, that is encoded **once**
+into a reusable Drama3 voice file on the ComfyUI server (`output/drama3_voices/`). Dialogue and
+narration then speak with that same cloned voice every time.
+
+- **Generate Test Voice** (Characters panel → Voice section): Drama3 speaks a short sample line —
+  the character's `voice_type` rides along as a square-bracket cue (`[old herbalist, thin cracked
+  voice] …`), shaping the invented voice — and
+  the clip is saved as the reference plus encoded as the character's Drama3 voice in one workflow
+  run. The seed is sticky (`voice_seed`), so re-rolling only happens when you ask for it.
+- **Upload Voice**: your own clip (mp3/wav/ogg/m4a/aac/flac), optionally encoded right after upload
+  (Qwen3-ASR transcribes it, no transcript needed).
+- Fields on the character: `voice_reference_path` (the clip, in the project's `voices/` dir),
+  `drama3_voice` (encoded voice filename), `tts_voice` (edge-tts/ElevenLabs name for the non-Drama3
+  providers).
+
+## Dialogue audio
+
+The scene's scripted lines can be rendered to speech per scene (Scene card → Dialogue → **Audio**;
+also in the batch dialog and as the agent's `generate_scene_dialogue` tool):
+
+| Provider | Rendering | Files |
+| --- | --- | --- |
+| **ComfyUI Drama3** (default) | The scene is compiled into a drama script — `<\|speaker:N\|>` tags and square-bracket cues (`[voice_type, delivery]`) — and rendered by `drama3_dialogue` (one take per speaker for multi-speaker scenes). Characters with an encoded voice are wired into the workflow's voice slots; others get a seed-shaped invented voice. | Combined `scene_{tag}_{version}.mp3` (or per-line clips + stitched file with "Per line" output mode) |
+| **Edge-TTS (local)** | One call per line with the speaker's voice (request override → character `tts_voice` → `TTS_VOICE`), stitched with `DIALOGUE_LINE_GAP` silence | Per-line clips + stitched scene file |
+| **ElevenLabs** | Same per-line flow | Per-line clips + stitched scene file |
+
+Files land in the project's `dialogue/` dir; the scene stores `dialogue_path` (active),
+`dialogue_paths` (variations), `dialogue_line_paths` (per-line clips), `dialogue_seed` (sticky). The
+combined file auto-places on the editor's **Dialogue** track at the scene's shot span, and the
+export mixes it like the other audio tracks.
+
+Note: dialogue audio follows the **scene's scripted lines**. After editing lines in the scene
+editor, regenerate the audio (shot `<d>` edits in the Video tab do not flow back to the scene).
+
+## H3 video voice attachment (flag-gated)
+
+`REF2VIDEO_VOICE_REFS` (default off) enables the shot-video generation dialog's voice attachment
+choice — **none / character voice reference / dialog voice reference** — which attaches the audio to
+the workflow's `[ref_audio_N]` slots and announces it in the prompt as `<Audio N>` voice-timbre
+reference (per `REF2VIDEO_MODE_PLAN` Q1/D5/D8/D13). It stays **inert until the MiniMax H3 node gains
+`ref_audios.ref_audio_N` inputs** and the r2v workflow JSONs wire `[ref_audio_N]`-tagged loaders;
+until then the option is hidden and any request logs a clean skip.
 
 ## Tuning
 
@@ -198,6 +250,11 @@ it would push a prompt past the 7,000-character cap.
 | --- | --- | --- |
 | `MOVIE_DIALOGUE_SHARE` | `0.40` | share of a film's running time filled with dialogue |
 | `MOVIE_NARRATION_SHARE` | `0.15` | share filled with narrator voice-over |
+| `DIALOGUE_TTS_METHOD` | `comfyui` | dialogue audio provider: `comfyui` (Drama3), `local` (edge-tts), `elevenlabs` |
+| `DIALOGUE_SPEAKERS_MODE` | `auto` | Drama3 take mode (`auto` = by speaker count; or one of the node's exact modes) |
+| `DIALOGUE_VOICE_GUIDANCE` | `1.0` | Drama3 voice_guidance when several voice slots are wired (~2x render time) |
+| `DIALOGUE_LINE_GAP` | `0.6` | silence between lines when per-line clips are stitched |
+| `REF2VIDEO_VOICE_REFS` | `false` | H3 video voice attachment (needs the updated node + `[ref_audio_N]` workflows) |
 
 Raise `MOVIE_DIALOGUE_SHARE` for talk-driven films (0.5 ≈ 75 dialogue words per screen minute). Keep
 the two shares under ~0.65 so lines still fit their scenes. For a deliberately quiet film, ask for
@@ -217,5 +274,7 @@ into the scenes in the editor) and then re-plan the shots.
 | `core/dialogue.py` | shared helpers: speech matching, dialogue normalisation, screenplay line extraction, `unplaced_dialogue` |
 | `core/story_engine.py` | dialogue language, word budgets, placeholders, fit check |
 | `core/shot_planner.py` | voices in the cast block, dialogue rules, coverage enforcement, clip pacing |
+| `core/dialogue_audio.py` | dialogue audio: drama script builder, speaker slots, Drama3/per-line TTS, stitching |
+| `core/voice_references.py` | character voice references: Narrator, test-voice/encode workflows, Drama3 slot wiring |
 | `core/r2v_composer.py` | voice embedding (`voice.text` → `voice_type`) |
 | `tests/unit/test_movie_dialogue.py` | unit tests for the whole chain |

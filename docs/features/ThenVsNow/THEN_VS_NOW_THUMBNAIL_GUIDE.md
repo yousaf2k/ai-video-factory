@@ -392,7 +392,7 @@ Before finalizing a thumbnail prompt, verify:
 
 ## File Modified
 
-**File:** `directors/story/then_vs_now.md`
+**File:** `directors/scenes/then_vs_now.md`
 
 **Changes:**
 - Lines 31-32: Updated thumbnail prompts with new comprehensive format

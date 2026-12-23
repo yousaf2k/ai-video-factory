@@ -72,12 +72,13 @@ docs/
 
 | Document | Description |
 |----------|-------------|
+| [Story Stages](features/STORY_STAGES.md) 🆕 | Three-stage pipeline — Master Script Director → Scene Director → Shots Director, script editing, scene staleness, deprecated aliases |
 | [Asset Library](features/ASSET_LIBRARY.md) 🆕 | Nested-category asset library and per-shot references |
 | [Ref2Video & Video Generation Types](features/REF2VIDEO.md) 🆕 | t2v / i2v / r2v video generation setting — reference sheets, MiniMax H3 Ref2VA prompts, props, voices |
-| [Movie Dialogue Layer](features/MOVIE_DIALOGUE.md) 🆕 | Screenplay-style `dialogue` on movie scenes — word budgets, verbatim carry-over, shot coverage checks, voice consistency |
+| [Movie Dialogue Layer](features/MOVIE_DIALOGUE.md) 🆕 | Screenplay-style `dialogue` on movie scenes — word budgets, verbatim carry-over, shot coverage checks, voice consistency, character voice references (Drama3 cloning), dialogue audio generation |
 | [Google Flow Image Generation](features/FLOW_IMAGE.md) 🆕 | `flow` image mode — browser automation of flow.google.com (projects, settings, Nano Banana models) |
 | [Logs Page](features/LOGS_PAGE.md) 🆕 | Structured log viewer at `/log` — phase 1: LLM call inputs/outputs with resizable split view |
-| [AI Agent Assistant](features/AGENT_ASSISTANT.md) 🆕 | In-app agent (left dock + `/agent`): 56 pipeline tools, skills, MCP support + the project's own MCP server |
+| [AI Agent Assistant](features/AGENT_ASSISTANT.md) 🆕 | In-app agent (left dock + `/agent`): 62 pipeline tools, skills, MCP support + the project's own MCP server |
 | **Then Vs Now** ([Quick Start](features/ThenVsNow/THEN_VS_NOW_QUICKSTART.md)) | FLFI2V reunion videos — scene requirements, departure videos, motion prompts, thumbnails |
 | **ASMR Glass Cutting** ([User Guide](features/asmr_glass_cutting/ASMR%20Glass%20Cutting%20-%20User%20Guide.md)) | ASMR project type — usage, prompts, troubleshooting |
 
@@ -94,6 +95,7 @@ The prompt templates themselves live in the [`directors/`](../directors/) direct
 | [Prehistoric Dinosaur Guide](directors/PREHISTORIC_DINOSAUR_GUIDE.md) | IMAX-scale prehistoric documentary directors |
 | [Prehistoric POV Quick Start](directors/PREHISTORIC_POV_QUICKSTART.md) / [Guide](directors/PREHISTORIC_POV_GUIDE.md) | First-person prehistoric POV directors |
 | [Selfie Vlogger Guide](directors/SELFIE_VLOGGER_GUIDE.md) | Selfie vlog director |
+| [Marvel Action Guide](directors/MARVEL_ACTION_GUIDE.md) 🆕 | Superhero blockbuster movie directors (`movie/marvel_action` story + `marvel_action` shots) — own Pass-1 screenplay layer, hero framing, per-director master scripts |
 
 ### Reference (`reference/`)
 

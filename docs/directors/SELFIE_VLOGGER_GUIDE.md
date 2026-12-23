@@ -7,9 +7,9 @@ The Selfie Vlogger directors create authentic, first-person vlog-style content w
 
 ## Directors
 
-### Story Director: `selfie_vlogger`
+### Scene Director: `selfie_vlogger`
 
-- **Location**: `directors/story/documentary/selfie_vlogger.md`
+- **Location**: `directors/scenes/documentary/selfie_vlogger.md`
 - **Purpose**: Generates conversational, first-person vlog narratives
 - **Style**: Spontaneous, enthusiastic, authentic vlogger personality
 
@@ -117,7 +117,7 @@ All image prompts include:
 
 You can modify the director behavior by editing:
 
-- `directors/story/documentary/selfie_vlogger.md` - Adjust vlogger personality and narration style
+- `directors/scenes/documentary/selfie_vlogger.md` - Adjust vlogger personality and narration style
 - `directors/shots/selfie_vlogger.md` - Modify shot types and camera specifications
 - `config.py` - Change camera LoRA settings for selfie movement
 
@@ -131,7 +131,7 @@ You can modify the director behavior by editing:
 
 ## Sample Workflow
 
-1. Create a project with the **selfie_vlogger** story director and the idea
+1. Create a project with the **selfie_vlogger** scene director and the idea
    *"Vlog about visiting a cat cafe for the first time"*
 2. Click **Generate Story** — the selfie vlogger shots director plans the selfie shots
 3. Generate images with the GoPro aesthetic (per shot or batch)
@@ -160,7 +160,7 @@ You can modify the director behavior by editing:
 1. Create your first vlog with a simple topic
 2. Experiment with different camera types (selfie, fpv, walk)
 3. Customize the director personalities to match your style
-4. Add your own catchphrases and signature style to the story director
+4. Add your own catchphrases and signature style to the scene director
 
 ---
 **Related docs:** [Director authoring rules (AGENTS.md)](../../AGENTS.md) · [API Reference](../reference/API_REFERENCE.md) · [📚 Index](../DOCS_INDEX.md)

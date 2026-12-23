@@ -12,6 +12,7 @@ from web_ui.backend.services.agent.config_store import AgentConfigStore
 from web_ui.backend.services.agent.conversations import ConversationStore
 from web_ui.backend.services.agent.engine import (
     AgentEngine, parse_tool_call, narration_before_call, _clean_final_answer,
+    _looks_like_unacted_intent,
 )
 from web_ui.backend.services.agent.mcp_client import MCPManager
 from web_ui.backend.services.agent.skills import SkillStore
@@ -44,6 +45,74 @@ def test_parse_final_answer_returns_none():
     assert parse_tool_call("The shot now shows the character running.") is None
     assert parse_tool_call("") is None
     assert parse_tool_call("```json\n{\"scene_count\": 4}\n```") is None
+
+
+# ------------------------------------------- drifted tool-call formats
+
+def test_parse_dsml_invoke_block():
+    """DeepSeek sometimes leaks its native DSML tool markup into the reply
+    instead of using the fenced protocol (observed live)."""
+    text = ('<｜｜DSML｜｜ calls>\n<｜｜DSML｜｜ invoke name="get_story">\n'
+            '<｜｜DSML｜｜ parameter name="arguments" string="false">'
+            '{"project_id": "p1", "parts": ["props"]}</｜｜DSML｜｜ parameter>\n'
+            '</｜｜DSML｜｜ invoke>\n</｜｜DSML｜｜ calls>')
+    assert parse_tool_call(text) == {"tool": "get_story",
+                                     "arguments": {"project_id": "p1", "parts": ["props"]}}
+
+
+def test_parse_dsml_string_encoded_arguments():
+    """string="true" means the parameter body is a JSON-encoded string."""
+    text = ('<｜｜DSML｜｜ invoke name="get_shot">\n'
+            '<｜｜DSML｜｜ parameter name="arguments" string="true">'
+            '{"project_id": "p1", "shot": 6}</｜｜DSML｜｜ parameter>\n'
+            '</｜｜DSML｜｜ invoke>')
+    assert parse_tool_call(text)["arguments"] == {"project_id": "p1", "shot": 6}
+
+
+def test_parse_dsml_one_parameter_per_argument():
+    """Some models emit one parameter tag per argument instead of an
+    arguments object; non-JSON values stay strings."""
+    text = ('<｜｜DSML｜｜ invoke name="update_shot">\n'
+            '<｜｜DSML｜｜ parameter name="project_id" string="false">p1</｜｜DSML｜｜ parameter>\n'
+            '<｜｜DSML｜｜ parameter name="shot" string="false">6</｜｜DSML｜｜ parameter>\n'
+            '</｜｜DSML｜｜ invoke>')
+    call = parse_tool_call(text)
+    assert call["tool"] == "update_shot"
+    assert call["arguments"] == {"project_id": "p1", "shot": 6}
+
+
+def test_parse_name_keyed_json_tool_call():
+    """The common {"name": ...} variant is accepted when arguments travel."""
+    text = '```json\n{"name": "list_projects", "arguments": {"limit": 3}}\n```'
+    assert parse_tool_call(text) == {"tool": "list_projects", "arguments": {"limit": 3}}
+
+
+def test_parse_name_without_arguments_is_not_a_tool_call():
+    """An ordinary JSON answer that merely carries a name field stays an answer."""
+    assert parse_tool_call('{"name": "The Lantern", "year": 2026}') is None
+
+
+def test_parse_tool_call_tag_wrapper():
+    text = '<tool_call>\n{"tool": "list_skills", "arguments": {}}\n</tool_call>'
+    assert parse_tool_call(text)["tool"] == "list_skills"
+
+
+def test_narration_before_dsml_call():
+    text = 'Reading now.\n<｜｜DSML｜｜ invoke name="get_shot"></｜｜DSML｜｜ invoke>'
+    assert narration_before_call(text) == "Reading now."
+
+
+def test_unacted_intent_detection():
+    assert _looks_like_unacted_intent("I’ll inspect the relevant shot prompts first.")
+    assert _looks_like_unacted_intent("I haven't made the edits yet. I'll check the prop description.")
+    assert _looks_like_unacted_intent("Let me get the story first, then fix shots 6-8.")
+    assert _looks_like_unacted_intent("")
+    assert _looks_like_unacted_intent('<｜｜DSML｜｜ invoke name="get_story"></｜｜DSML｜｜ invoke>')
+    # Completed work / plain answers must not trigger a nudge.
+    assert not _looks_like_unacted_intent("Done — shots 6-8 now match shot 5.")
+    assert not _looks_like_unacted_intent("I fixed the prompt and queued regeneration. ✅")
+    assert not _looks_like_unacted_intent("Shot 5 shows the blender on the counter.")
+    assert not _looks_like_unacted_intent("There are 13 shots in this project.")
 
 
 # ------------------------------------------------- final answer cleanup
@@ -209,6 +278,67 @@ def test_engine_iteration_budget(agent_env, monkeypatch):
     result = asyncio.run(eng.run(conversation["id"], "loop forever"))
     assert "tool-call budget" in result["answer"]
     assert len(result["steps"]) == 2
+
+
+# ------------------------------------------------------- un-acted intent nudge
+
+def test_engine_nudges_intent_reply_into_a_tool_call(agent_env, monkeypatch):
+    """The gpt-6-luna failure: the model announces what it is about to do
+    without the block. The turn must nudge it back, not end empty-handed."""
+    eng, conversations = agent_env
+    conversation = conversations.create()
+    fake = _patch_provider(monkeypatch, eng, [
+        "I’ll inspect the relevant shot prompts first.",
+        '```tool_call\n{"tool": "list_skills", "arguments": {}}\n```',
+        "Fixed all three shots.",
+    ])
+    result = asyncio.run(eng.run(conversation["id"], "fix the shots"))
+    assert result["steps"][0]["tool"] == "list_skills"
+    assert result["answer"] == "Fixed all three shots."
+    assert "NO tool_call block" in fake.prompts[1]  # the nudge reached the model
+
+
+def test_engine_executes_leaked_dsml_reply(agent_env, monkeypatch):
+    """The reported DeepSeek failure end-to-end: a DSML leak must run the
+    tool, not end the turn with raw markup as the answer."""
+    eng, conversations = agent_env
+    conversation = conversations.create()
+    dsml = ('<｜｜DSML｜｜ invoke name="list_skills">\n'
+            '<｜｜DSML｜｜ parameter name="arguments" string="false">{}</｜｜DSML｜｜ parameter>\n'
+            '</｜｜DSML｜｜ invoke>')
+    _patch_provider(monkeypatch, eng, [dsml, "Skills listed."])
+    result = asyncio.run(eng.run(conversation["id"], "list skills"))
+    assert result["steps"][0]["tool"] == "list_skills"
+    assert result["answer"] == "Skills listed."
+
+
+def test_engine_nudges_empty_reply(agent_env, monkeypatch):
+    eng, conversations = agent_env
+    conversation = conversations.create()
+    _patch_provider(monkeypatch, eng, ["", "All set — 3 shots updated."])
+    result = asyncio.run(eng.run(conversation["id"], "fix shots"))
+    assert result["answer"] == "All set — 3 shots updated."
+
+
+def test_engine_completed_reply_is_not_nudged(agent_env, monkeypatch):
+    """Past-tense answers are final — no extra nudge round-trip."""
+    eng, conversations = agent_env
+    conversation = conversations.create()
+    fake = _patch_provider(monkeypatch, eng, ["Done — shots 6-8 now match shot 5."])
+    result = asyncio.run(eng.run(conversation["id"], "fix shots"))
+    assert result["answer"] == "Done — shots 6-8 now match shot 5."
+    assert len(fake.prompts) == 1
+
+
+def test_engine_nudge_budget_exhausts_to_final_answer(agent_env, monkeypatch):
+    eng, conversations = agent_env
+    conversation = conversations.create()
+    monkeypatch.setattr(engine_mod.config, "AGENT_MAX_NUDGES", 1)
+    intent = "I will check the project setup first."
+    fake = _patch_provider(monkeypatch, eng, [intent, intent])
+    result = asyncio.run(eng.run(conversation["id"], "audit shots"))
+    assert result["answer"] == intent  # second drift is accepted as the answer
+    assert len(fake.prompts) == 2
 
 
 def test_engine_missing_conversation_creates_one(agent_env, monkeypatch):

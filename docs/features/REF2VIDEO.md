@@ -102,10 +102,13 @@ Idea → Story → Scene Graph → Shots (r2v director)
   dropped and embeds each character's **voice text** verbatim so voices stay consistent
   across separately generated clips.
 - **Voice IDs**: characters carry `voice: {type: "text"|"audio", text: "...", ref: "..."}`, or —
-  what the story directors write — a `voice_type` string (used when `voice.text` is absent). The
-  text voice is embedded in every shot prompt **where someone speaks** (an audio voice additionally
-  references a sample asset — timbre anchor — used by the pipeline once the node's audio inputs
-  land); silent shots are left unchanged.
+  what the scene directors write — a `voice_type` string (used when `voice.text` is absent). The
+  text voice is embedded in every shot prompt **where someone speaks**; silent shots are left
+  unchanged. Characters can also carry an encoded **voice reference** (Drama3 voice cloning — see
+  [Movie Dialogue](MOVIE_DIALOGUE.md)); with `REF2VIDEO_VOICE_REFS` on and a workflow carrying
+  `[ref_audio_N]` slots, the generation dialog's voice-attachment choice (none / character voice /
+  dialog line audio) attaches it as an `<Audio N>` timbre reference — flag-gated until the H3 node
+  gains `ref_audios.ref_audio_N` inputs (Phase 5 plumbing is in place and inert otherwise).
 - **Dialogue**: movie scenes carry scripted lines (`dialogue: [{speaker, line, delivery}]`) that the
   shot planner must speak verbatim — see the [Movie Dialogue Layer](MOVIE_DIALOGUE.md).
 - **Workflow**: `workflow/video/minimax_h3_r2v.json` wires 9 tagged `[ref_0..8]`
@@ -190,8 +193,8 @@ styles.json remains only for the ShotGrid r2v video-batch dropdown.
   scene-background manager and the r2v batch-images modal offer a style dropdown; the selected
   style text is appended to the **end** of the background prompt at generation time
   (`background_style` request/queue field, `apply_background_style()` helper).
-- **Background prompt comes from `set_prompt`**: the story directors' shared schema
-  (`directors/story/_base/base_story_format.md`) has the story LLM write a detailed environment
+- **Background prompt comes from `set_prompt`**: the scene directors' shared schema
+  (`directors/scenes/_base/base_story_format.md`) has the story LLM write a detailed environment
   description into each scene's `set_prompt` (location stays a short setting name). Background
   sheets build from `set_prompt` (`background_base_text()`; `location` is the fallback for
   stories generated before the field existed). The per-scene sheet template and the batch

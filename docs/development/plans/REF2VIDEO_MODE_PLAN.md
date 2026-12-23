@@ -3,8 +3,12 @@
 > 📚 [Docs Index](../../DOCS_INDEX.md) › Development › Plans › Ref2Video Mode Plan
 >
 > Status: **implemented (phases 0–4)** — see [docs/features/REF2VIDEO.md](../../features/REF2VIDEO.md)
-> for usage. Phase 5 (audio/video reference attachment, voice sample synthesis) remains
-> future work pending the updated node's video/audio inputs.
+> for usage. Phase 5 (audio/video reference attachment, voice sample synthesis): the client-side
+> plumbing is in place behind `REF2VIDEO_VOICE_REFS` (request/UI fields, `[ref_audio_N]` discovery,
+> `compile_workflow` audio injection, character voice references via Drama3 voice cloning — see
+> [Movie Dialogue](../../features/MOVIE_DIALOGUE.md)); it stays inert until the updated node's
+> `ref_audios.ref_audio_N` inputs land and the r2v workflow JSONs wire `[ref_audio_N]`-tagged
+> loaders.
 > Feature: a **new project type** whose creation flow lets the user select a video
 > generation type — text-to-video (`t2v`), image-to-video (`i2v`, today's pipeline), or
 > reference-to-video (`r2v`). This plan details the r2v pipeline — reference sheets

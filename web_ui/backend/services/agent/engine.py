@@ -80,6 +80,76 @@ def _estimate_tokens(text: str) -> int:
 
 _FENCE_RE = re.compile(r"```(?:tool_call|tool|json)?\s*\n(\{.*?\})\s*\n```", re.DOTALL)
 _TOOL_PREFIX_RE = re.compile(r"TOOL_CALL\s*[:：]?\s*(\{.*)", re.DOTALL | re.IGNORECASE)
+_TOOLCALL_TAG_RE = re.compile(
+    r"<tool_call>\s*(\{.*?\})\s*</tool_call>", re.DOTALL | re.IGNORECASE)
+
+# DeepSeek sometimes leaks its native DSML tool markup into the reply text
+# (<｜｜DSML｜｜ invoke name="...">…) instead of using the fenced protocol —
+# the tags use fullwidth vertical bars, so the pattern tolerates both ｜ and |.
+_DSML_TAG = r"<[｜|]*\s*DSML\s*[｜|]*"
+_DSML_INVOKE_RE = re.compile(
+    _DSML_TAG + r"\s*invoke\s+name=\"([^\"]+)\"\s*>(.*?)"
+    r"</[｜|]*\s*DSML\s*[｜|]*\s*invoke\s*>", re.DOTALL | re.IGNORECASE)
+_DSML_PARAM_RE = re.compile(
+    _DSML_TAG + r"\s*parameter\s+name=\"([^\"]+)\"(?:\s+string=\"(true|false)\")?\s*>(.*?)"
+    r"</[｜|]*\s*DSML\s*[｜|]*\s*parameter\s*>", re.DOTALL | re.IGNORECASE)
+
+# Keys an LLM may use for the arguments object when it answers with the
+# common {"name": ...} variant instead of the documented {"tool": ...} shape.
+_ARGUMENT_KEYS = ("arguments", "args", "parameters", "input")
+
+
+def _call_from_obj(parsed: Any) -> Optional[Dict[str, Any]]:
+    """Normalize a parsed JSON object into a tool call, if it is one.
+
+    Accepts {"tool": ...} plus the widespread {"name": ...} variant — but only
+    with an arguments-like key present, so ordinary JSON answers that happen to
+    carry a name field stay final answers.
+    """
+    if not isinstance(parsed, dict):
+        return None
+    tool = parsed.get("tool") or parsed.get("name")
+    if not isinstance(tool, str) or not tool.strip():
+        return None
+    if "tool" not in parsed and not any(k in parsed for k in _ARGUMENT_KEYS):
+        return None
+    arguments = next(
+        (parsed[k] for k in _ARGUMENT_KEYS if parsed.get(k) is not None), {})
+    if isinstance(arguments, str):
+        decoded = _try_load_json(arguments)
+        arguments = decoded if isinstance(decoded, dict) else {}
+    if not isinstance(arguments, dict):
+        arguments = {}
+    return {"tool": tool.strip(), "arguments": arguments}
+
+
+def _dsml_tool_calls(text: str) -> List[Tuple[Dict[str, Any], int]]:
+    """Parse leaked DSML invoke blocks: [(call, offset), ...]."""
+    calls: List[Tuple[Dict[str, Any], int]] = []
+    for match in _DSML_INVOKE_RE.finditer(text):
+        tool = match.group(1).strip()
+        if not tool:
+            continue
+        arguments: Dict[str, Any] = {}
+        for pm in _DSML_PARAM_RE.finditer(match.group(2)):
+            arg_name = pm.group(1).strip()
+            encoded = (pm.group(2) or "false").lower() == "true"
+            raw = pm.group(3).strip()
+            if encoded:  # string="true": the body is a JSON-encoded string
+                try:
+                    decoded = json.loads(raw)
+                    if isinstance(decoded, str):
+                        raw = decoded
+                except json.JSONDecodeError:
+                    pass
+            parsed = _try_load_json(raw)
+            value = parsed if parsed is not None else raw
+            if arg_name in _ARGUMENT_KEYS and isinstance(value, dict):
+                arguments.update(value)  # merge the arguments object, don't nest it
+            else:
+                arguments[arg_name] = value
+        calls.append(({"tool": tool, "arguments": arguments}, match.start()))
+    return calls
 
 
 def _locate_tool_call(text: str) -> Optional[Tuple[Dict[str, Any], int]]:
@@ -87,26 +157,31 @@ def _locate_tool_call(text: str) -> Optional[Tuple[Dict[str, Any], int]]:
 
     Accepted shapes (most providers get this right with just the system prompt):
       - a fenced block:        ```tool_call {"tool": ..., "arguments": ...}```
+      - a wrapped tag:         <tool_call> {"tool": ..., ...} </tool_call>
+      - leaked native markup:  <｜｜DSML｜｜ invoke name="...">… (DeepSeek)
       - a TOOL_CALL: {...} line
-      - the entire reply being a single JSON object with a "tool" key
+      - the entire reply being a single JSON object with a "tool" (or "name")
+        key
     """
     if not text:
         return None
-    candidates: List[Tuple[str, int]] = []
+    candidates: List[Tuple[Any, int]] = []  # (JSON string | parsed call, offset)
     for match in _FENCE_RE.finditer(text):
+        candidates.append((match.group(1), match.start()))
+    for match in _TOOLCALL_TAG_RE.finditer(text):
         candidates.append((match.group(1), match.start()))
     prefix = _TOOL_PREFIX_RE.search(text)
     if prefix:
         candidates.append((prefix.group(1), prefix.start()))
+    candidates.extend(_dsml_tool_calls(text))
     stripped = text.strip()
     if stripped.startswith("{"):
         candidates.append((_balanced_json(stripped) or stripped, len(text) - len(stripped)))
     for candidate, offset in candidates:
-        parsed = _try_load_json(candidate)
-        if isinstance(parsed, dict) and "tool" in parsed:
-            tool = str(parsed["tool"]).strip()
-            if tool:
-                return {"tool": tool, "arguments": parsed.get("arguments") or {}}, offset
+        call = _call_from_obj(
+            candidate if isinstance(candidate, dict) else _try_load_json(candidate))
+        if call:
+            return call, offset
     return None
 
 
@@ -211,6 +286,45 @@ def _clean_final_answer(text: str) -> str:
     return text
 
 
+# ----------------------------------------------------- un-acted intent nudge
+
+# Replies that ANNOUNCE actions instead of emitting the tool_call block
+# ("I'll inspect the shots first…") — the main way a run ends without the
+# model doing anything (observed with gpt-6-luna and others).
+_INTENT_RE = re.compile(
+    r"\b(i(?:'|’)ll|i\s+will|let\s+me|i(?:'|’)m\s+going\s+to|i\s+am\s+going\s+to|"
+    r"i\s+need\s+to|i\s+haven(?:'|’)t|allow\s+me)\b", re.IGNORECASE)
+# …while these read as completed work or a plain answer: leave the reply alone.
+_DONE_RE = re.compile(
+    r"\b(done|completed|finished|fixed|updated|created|deleted|removed|saved|"
+    r"queued|generated|regenerated|uploaded|renamed|applied)\b|✅", re.IGNORECASE)
+
+_NUDGE_PROMPT = (
+    "Your previous reply contained NO tool_call block, so no tool ran and "
+    "nothing was changed. If you meant to act, reply now with EXACTLY the "
+    "fenced block:\n"
+    "```tool_call\n"
+    '{"tool": "<tool name>", "arguments": {<arguments object>}}\n'
+    "```\n"
+    "(one short sentence before it is fine). Only answer in plain text if that "
+    "was truly your final answer — then repeat it.")
+
+
+def _looks_like_unacted_intent(text: str) -> bool:
+    """True when a no-tool-call reply still announces work to do (or is empty).
+
+    Remnants of native tool markup (DSML tags, <tool_call> wrappers) count too:
+    the model tried to call a tool in a format that failed to parse.
+    """
+    if not text:
+        return True  # empty reply — nothing happened, worth one nudge
+    if _DSML_INVOKE_RE.search(text) or _TOOLCALL_TAG_RE.search(text):
+        return True
+    if _INTENT_RE.search(text):
+        return not _DONE_RE.search(text)
+    return False
+
+
 # ------------------------------------------------------------------- provider
 
 def _build_provider(cfg: Dict[str, Any]):
@@ -257,10 +371,15 @@ You can operate the ENTIRE application through tools: create and configure proje
 ## How to respond
 You think, then either call ONE tool or give the final answer.
 
-To call a tool, reply with EXACTLY a fenced block (nothing else):
+To call a tool, reply with EXACTLY a fenced block (one short sentence before it is allowed):
 ```tool_call
 {{"tool": "<tool name>", "arguments": {{<arguments object>}}}}
 ```
+
+A reply WITHOUT a tool_call block is your final answer and ends the turn — never announce
+what you are about to do ("I'll check…", "Let me look…"): emit the block, or finish.
+Use ONLY this fenced format — never vendor-native tool syntax (DSML <invoke> tags,
+<tool_call> tags, function-call markup).
 
 Rules:
 - Required inputs: before doing anything that needs settings the user has not provided, ASK for them — never silently fall back to defaults. For create_project specifically: if the user has not given the total duration (total_duration) and max shot duration (max_shot_duration), ask for both; if they have not picked a director, call list_directors, present the relevant story/shots directors and ask the user to select. Collect all missing values in ONE compact message (with your suggested defaults marked), wait for the answers, then proceed.
@@ -462,6 +581,8 @@ class AgentEngine:
         steps: List[Dict[str, Any]] = []
         final_answer: Optional[str] = None
         max_iterations = int(cfg.get("max_iterations") or config.AGENT_MAX_ITERATIONS)
+        max_nudges = int(getattr(config, "AGENT_MAX_NUDGES", 3) or 3)
+        nudges = 0
         limit_tokens = _context_limit_tokens(provider_name)
         last_usage: Optional[Dict[str, Any]] = None
 
@@ -501,11 +622,25 @@ class AgentEngine:
                     response = await asyncio.to_thread(provider.ask, prompt)
                 thinking_ms = int((time.monotonic() - started) * 1000)
                 response = (response or "").strip()
-                if not response:
-                    response = "(empty response from model)"
+                empty_reply = not response
 
                 call = parse_tool_call(response)
                 if call is None:
+                    # Announced-but-not-executed actions ("I'll inspect the
+                    # shots first…"), leaked native tool markup and empty
+                    # replies get one corrective nudge instead of silently
+                    # ending the turn without any work done.
+                    if empty_reply:
+                        response = "(empty response from model)"
+                    if nudges < max_nudges and (
+                            empty_reply or _looks_like_unacted_intent(response)):
+                        nudges += 1
+                        logger.info(f"Agent nudge {nudges}/{max_nudges}: "
+                                    "reply without a usable tool_call block")
+                        transcript.append({"role": "assistant", "content": response,
+                                           "thinking_ms": thinking_ms})
+                        transcript.append({"role": "system", "content": _NUDGE_PROMPT})
+                        continue
                     final_answer = _clean_final_answer(response)
                     if not final_answer:
                         final_answer = "(empty response from model)"

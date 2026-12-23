@@ -80,12 +80,25 @@ class GenerationService:
         # currently rendering on ComfyUI TTS
         self._scene_comfyui_prompts: dict[tuple, tuple] = {}
 
+        # Dialogue audio runs outside the queue like narration — with its own
+        # cancellation/active tracking so narration and dialogue never cancel
+        # each other's renders
+        self.cancelled_dialogue_scenes: dict[str, set] = {}
+        self.queued_dialogue_scenes: dict[str, set] = {}
+        self.active_dialogue_scenes: dict[str, object] = {}
+
         # Track active queue items for progress updates
         # Maps (project_id, shot_index, generation_type) -> item_id
         self.active_queue_items: dict[str, str] = {}
         
         # Tracks true executing python-side tasks
         self.running_item_ids: set[str] = set()
+
+        # Per-engine queue semaphores (bound to the queue loop; get_semaphore
+        # rebuilds an engine's semaphore when a Configuration save changes its
+        # configured limit, so concurrency edits apply without a restart)
+        self._engine_semaphores: Dict[str, asyncio.Semaphore] = {}
+        self._engine_semaphore_limits: Dict[str, int] = {}
 
         # Queue processor state
         self._queue_processor_running = False
@@ -289,20 +302,27 @@ class GenerationService:
         debug_file = config.resolve_path("startup_debug.txt")
         with open(debug_file, "a") as f: f.write("[DEBUG] loop: started\n")
 
-        # Get concurrency limits from config
-        limits = getattr(config, 'CONCURRENT_GENERATION_LIMITS', {})
-        default_limit = limits.get('default', getattr(config, 'CONCURRENT_GENERATION_LIMIT', 1))
-
+        # Concurrency limits resolve from config on every dispatch so a
+        # Configuration-page save reaches the running queue without a restart.
+        # A semaphore is rebuilt only when its engine's limit changed; items
+        # already in flight keep the semaphore they hold until they finish.
         def get_limit_for_engine(engine: str) -> int:
-            return limits.get(engine, default_limit)
+            limits = getattr(config, 'CONCURRENT_GENERATION_LIMITS', {}) or {}
+            default_limit = limits.get('default', getattr(config, 'CONCURRENT_GENERATION_LIMIT', 1))
+            try:
+                return max(1, int(limits.get(engine, default_limit)))
+            except (TypeError, ValueError):
+                return 1
 
-        semaphores = {}
-        def get_semaphore(engine: str):
-            if engine not in semaphores:
-                semaphores[engine] = asyncio.Semaphore(get_limit_for_engine(engine))
-            return semaphores[engine]
+        def get_semaphore(engine: str) -> asyncio.Semaphore:
+            target = get_limit_for_engine(engine)
+            if self._engine_semaphore_limits.get(engine) != target or engine not in self._engine_semaphores:
+                self._engine_semaphores[engine] = asyncio.Semaphore(target)
+                self._engine_semaphore_limits[engine] = target
+            return self._engine_semaphores[engine]
 
-        logger.info(f"Queue processor started with per-engine concurrency limits: {limits}")
+        logger.info(f"Queue processor started with per-engine concurrency limits: "
+                    f"{getattr(config, 'CONCURRENT_GENERATION_LIMITS', {})}")
 
         async def process_single_item(item: QueueItem, engine: str, server=None):
             """Process a single queue item.
@@ -1098,7 +1118,9 @@ class GenerationService:
                 existing_prompt_id=item.comfyui_prompt_id,
                 gemini_mode=item.gemini_mode,
                 no_music=getattr(item, 'no_music', False),
-                seed=getattr(item, 'seed', None)
+                no_dialog=getattr(item, 'no_dialog', False),
+                seed=getattr(item, 'seed', None),
+                voice_ref_mode=getattr(item, 'voice_ref_mode', None)
             )
 
             logger.info(f"Completed video generation for queue item {item.item_id}")
@@ -1568,12 +1590,14 @@ class GenerationService:
             append_image_prompt=getattr(request, 'append_image_prompt', None) if request else None,
             generate_soundfx=getattr(request, 'generate_soundfx', False) if request else False,
             no_music=getattr(request, 'no_music', False) if request else False,
+            no_dialog=getattr(request, 'no_dialog', False) if request else False,
             soundfx_workflow=getattr(request, 'soundfx_workflow', getattr(request, 'workflow', None)) if request else None,
             soundfx_prompt=soundfx_prompt,
             music_mode=getattr(request, 'music_mode', getattr(request, 'mode', None)) if request else None,
             music_workflow=getattr(request, 'music_workflow', getattr(request, 'workflow', None)) if request and generation_type == GenerationType.MUSIC else None,
             music_prompt=music_prompt,
             draft_low_res_video=getattr(request, 'draft_low_res_video', False) if request else False,
+            voice_ref_mode=getattr(request, 'voice_ref_mode', None) if request else None,
             resolution=(getattr(request, 'resolution', None) or None) if request else None,
             gemini_mode=self._resolve_gemini_mode(request, shot),
             flow_model=getattr(request, 'flow_model', None) if request else None
@@ -2617,8 +2641,8 @@ class GenerationService:
         prompt_id_callback=None, existing_prompt_id=None,
         shot_id: str = None, prompt_override: Optional[str] = None,
         resolution: Optional[str] = None, gemini_mode: Optional[str] = None,
-        prompt_type: Optional[str] = None, no_music: bool = False,
-        seed: Optional[int] = None
+        prompt_type: Optional[str] = None, no_music: bool = False, no_dialog: bool = False,
+        seed: Optional[int] = None, voice_ref_mode: Optional[str] = None
     ) -> str:
         """
         Regenerate video for a single shot
@@ -2721,7 +2745,9 @@ class GenerationService:
                 gemini_mode=gemini_mode,
                 prompt_type=prompt_type,
                 no_music=no_music,
-                seed=seed
+                no_dialog=no_dialog,
+                seed=seed,
+                voice_ref_mode=voice_ref_mode
             )
 
             # Mark as rendered safely
@@ -3349,7 +3375,8 @@ class GenerationService:
                 if output_node_id and output_node_id in wf:
                     output_inputs = wf[output_node_id].get('inputs', {})
                     if 'filename_prefix' in output_inputs:
-                        wf[output_node_id]['inputs']['filename_prefix'] = f"music_scene_{display_index:03d}"
+                        # display_index is already a zero-padded str (scene_file_tag)
+                        wf[output_node_id]['inputs']['filename_prefix'] = f"music_scene_{display_index}"
 
                 # Sticky seed: request seed > scene's stored music_seed > random
                 if seed is None:
@@ -4258,6 +4285,28 @@ class GenerationService:
             })
             raise
 
+    @staticmethod
+    def _resolve_narrator_voice(story_data, comfyui_tts: bool, voice: Optional[str]):
+        """Resolve the Narrator character's voice for scene narration.
+
+        The voice-only Narrator character's encoded Drama3 voice always speaks
+        comfyui narration (a voice *name* cannot affect Drama3 — there is no
+        voice input — so an explicit `voice` never overrides the slot);
+        edge-tts/ElevenLabs fall back to the narrator's `tts_voice` when the
+        caller picked none.
+
+        Returns (voice, voice_slot).
+        """
+        from core.voice_references import find_voice_only_character
+        narrator = find_voice_only_character(story_data or {})
+        if not narrator:
+            return voice, None
+        if comfyui_tts and (narrator.get('drama3_voice') or '').strip():
+            return voice, narrator['drama3_voice'].strip()
+        if voice is None and (narrator.get('tts_voice') or '').strip():
+            return narrator['tts_voice'].strip(), None
+        return voice, None
+
     async def regenerate_scene_narration(
         self, project_id: str, scene_id,
         tts_method: Optional[str] = None,
@@ -4302,6 +4351,13 @@ class GenerationService:
                 if seed is None:
                     seed = random.randint(0, 2**32 - 1)
 
+            # Narrator voice: the voice-only Narrator character's encoded
+            # Drama3 voice ALWAYS speaks comfyui narration (a voice *name*
+            # cannot affect Drama3 — there is no voice input — so an explicit
+            # `voice` never overrides the slot). edge-tts/ElevenLabs fall back
+            # to the narrator's TTS voice when the caller picked none.
+            voice, voice_slot = self._resolve_narrator_voice(story_data, comfyui_tts, voice)
+
             # Broadcast 0%
             manager.broadcast_sync(project_id, {
                 "type": "progress",
@@ -4330,7 +4386,7 @@ class GenerationService:
                 result = await asyncio.to_thread(
                     generate_scene_narration,
                     project_id, scene_id, text,
-                    tts_method, tts_workflow, voice, seed
+                    tts_method, tts_workflow, voice, seed, voice_slot
                 )
             finally:
                 if binding is not None:
@@ -4383,6 +4439,333 @@ class GenerationService:
                 "message": str(e)
             })
             raise
+
+    # ------------------------------------------------------------------
+    # Character voice references (Drama3 voice cloning)
+    # ------------------------------------------------------------------
+
+    async def generate_character_voice(
+        self, project_id: str, character_index: int,
+        sample_text: Optional[str] = None, seed: Optional[int] = None
+    ) -> dict:
+        """Generate a test voice for a character and encode it as a Drama3 voice."""
+        from core.voice_references import generate_character_voice as generate_voice_core
+
+        try:
+            manager.broadcast_sync(project_id, {
+                "type": "progress",
+                "project_id": project_id,
+                "step": "character_voice",
+                "character_index": character_index,
+                "progress": 0
+            })
+
+            # Drama3 voice generation renders on the GPU
+            binding = release = None
+            server = None
+            try:
+                server, release = await comfyui_servers.reserve_server(comfyui_servers.ASSET_AUDIO)
+                binding = comfyui_servers.bind(server)
+                result = await asyncio.to_thread(
+                    generate_voice_core, project_id, character_index, sample_text, seed)
+            finally:
+                if binding is not None:
+                    comfyui_servers.unbind(binding)
+                if release is not None:
+                    release(server.id)
+
+            if result.get("status") == "success":
+                manager.broadcast_sync(project_id, {
+                    "type": "completed",
+                    "project_id": project_id,
+                    "step": "character_voice",
+                    "character_index": character_index,
+                    "voice_ref_path": result.get("voice_ref_path"),
+                    "drama3_voice": result.get("drama3_voice"),
+                })
+                manager.broadcast_sync(project_id, {
+                    "type": "story_updated",
+                    "project_id": project_id,
+                    "character_index": character_index,
+                })
+                return result
+            raise RuntimeError(result.get("message", "Voice generation failed"))
+        except Exception as e:
+            logger.error(f"Error generating voice for character {character_index}: {e}")
+            manager.broadcast_sync(project_id, {
+                "type": "error",
+                "project_id": project_id,
+                "step": "character_voice",
+                "character_index": character_index,
+                "message": str(e)
+            })
+            raise
+
+    async def encode_character_voice_reference(
+        self, project_id: str, character_index: int, voice_path: str
+    ) -> dict:
+        """Encode an uploaded voice reference clip as a Drama3 voice."""
+        from core.voice_references import encode_voice_reference as encode_voice_core
+
+        try:
+            manager.broadcast_sync(project_id, {
+                "type": "progress",
+                "project_id": project_id,
+                "step": "character_voice",
+                "character_index": character_index,
+                "progress": 0
+            })
+
+            binding = release = None
+            server = None
+            try:
+                server, release = await comfyui_servers.reserve_server(comfyui_servers.ASSET_AUDIO)
+                binding = comfyui_servers.bind(server)
+                result = await asyncio.to_thread(
+                    encode_voice_core, project_id, character_index, voice_path)
+            finally:
+                if binding is not None:
+                    comfyui_servers.unbind(binding)
+                if release is not None:
+                    release(server.id)
+
+            if result.get("status") == "success":
+                manager.broadcast_sync(project_id, {
+                    "type": "completed",
+                    "project_id": project_id,
+                    "step": "character_voice",
+                    "character_index": character_index,
+                    "drama3_voice": result.get("drama3_voice"),
+                })
+                manager.broadcast_sync(project_id, {
+                    "type": "story_updated",
+                    "project_id": project_id,
+                    "character_index": character_index,
+                })
+                return result
+            raise RuntimeError(result.get("message", "Voice encoding failed"))
+        except Exception as e:
+            logger.error(f"Error encoding voice for character {character_index}: {e}")
+            manager.broadcast_sync(project_id, {
+                "type": "error",
+                "project_id": project_id,
+                "step": "character_voice",
+                "character_index": character_index,
+                "message": str(e)
+            })
+            raise
+
+    # ------------------------------------------------------------------
+    # Scene dialogue audio
+    # ------------------------------------------------------------------
+
+    def _interrupt_scene_dialogue(self, project_id: str, scene_id) -> None:
+        """Interrupt the ComfyUI prompt behind a running scene dialogue render."""
+        from core import comfy_client, comfyui_servers
+        entry = self._scene_comfyui_prompts.get((project_id, f"dlg:{scene_id}"))
+        if not entry:
+            return
+        server_id, prompt_id = entry
+        server = comfyui_servers.get_server(server_id)
+        if server is not None and prompt_id:
+            try:
+                comfy_client.cancel_prompt(prompt_id, server=server)
+            except Exception as e:
+                logger.warning(f"Could not interrupt dialogue prompt for scene {scene_id}: {e}")
+
+    async def regenerate_scene_dialogue(
+        self, project_id: str, scene_id,
+        tts_method: Optional[str] = None,
+        tts_workflow: Optional[str] = None,
+        voices: Optional[Dict[str, str]] = None,
+        output_mode: Optional[str] = None,
+        speakers_mode: Optional[str] = None,
+        voice_guidance: Optional[float] = None,
+        seed: Optional[int] = None
+    ) -> str:
+        """Generate the dialogue audio for a single scene (mirrors narration)."""
+        from core.dialogue_audio import generate_scene_dialogue
+
+        try:
+            # scene_id is a text label — keep identity sets str-keyed
+            scene_id = str(scene_id)
+            if project_id in self.cancelled_dialogue_scenes and scene_id in self.cancelled_dialogue_scenes[project_id]:
+                self.cancelled_dialogue_scenes[project_id].remove(scene_id)
+
+            # Load story to validate the scene has dialogue lines
+            project_dir = self.project_manager.get_project_dir(project_id)
+            story_path = os.path.join(project_dir, "story.json")
+            with open(story_path, 'r', encoding='utf-8') as f:
+                story_data = json.load(f)
+            from core.dialogue import scene_dialogue as _scene_dialogue
+            scene = _find_scene(story_data.get('scenes', []), scene_id)
+            if scene is None:
+                raise ValueError(f"Scene {scene_id} not found in story")
+            if not _scene_dialogue(scene):
+                raise ValueError(f"Scene {scene_id} has no dialogue lines")
+
+            # Sticky TTS seed (comfyui only): request seed > scene's stored
+            # dialogue_seed > fresh random. For Drama3 the seed picks any
+            # invented (uncloned) voice, so a stable seed reproduces it.
+            import config
+            comfyui_tts = (tts_method or getattr(config, 'DIALOGUE_TTS_METHOD', 'comfyui')) == 'comfyui'
+            if comfyui_tts:
+                if seed is None:
+                    seed = scene.get('dialogue_seed')
+                if seed is None:
+                    seed = random.randint(0, 2**32 - 1)
+
+            manager.broadcast_sync(project_id, {
+                "type": "progress",
+                "project_id": project_id,
+                "scene_id": scene_id,
+                "step": "dialogue",
+                "progress": 0
+            })
+
+            # Dialogue TTS renders on the GPU. Like narration it runs outside
+            # the queue, so it reserves an audio-capable server itself and
+            # tracks its prompt for cancellation.
+            binding = release = None
+            server = None
+            if comfyui_tts:
+                server, release = await comfyui_servers.reserve_server(comfyui_servers.ASSET_AUDIO)
+                binding = comfyui_servers.bind(
+                    server, on_prompt=self._track_scene_prompt(project_id, f"dlg:{scene_id}"))
+
+            try:
+                result = await asyncio.to_thread(
+                    generate_scene_dialogue,
+                    project_id, scene_id,
+                    tts_method, tts_workflow, voices, output_mode,
+                    speakers_mode, voice_guidance, seed
+                )
+            finally:
+                if binding is not None:
+                    comfyui_servers.unbind(binding)
+                if release is not None:
+                    release(server.id)
+                self._scene_comfyui_prompts.pop((project_id, f"dlg:{scene_id}"), None)
+
+            if result["status"] == "success":
+                rel_path = result["rel_path"]
+
+                def set_scene_dialogue(story_data):
+                    scene = _find_scene(story_data.get('scenes', []), scene_id)
+                    if scene is None:
+                        raise ValueError(f"Scene {scene_id} not found in story")
+                    scene['dialogue_path'] = rel_path
+                    if seed is not None:
+                        scene['dialogue_seed'] = seed
+                    line_paths = result.get("line_paths") or []
+                    if line_paths:
+                        scene['dialogue_line_paths'] = line_paths
+                    else:
+                        scene.pop('dialogue_line_paths', None)
+                    dialogue_paths = scene.get('dialogue_paths')
+                    if not isinstance(dialogue_paths, list):
+                        dialogue_paths = []
+                        scene['dialogue_paths'] = dialogue_paths
+                    if rel_path not in dialogue_paths:
+                        dialogue_paths.append(rel_path)
+
+                self.project_manager.update_story_safely(project_id, set_scene_dialogue)
+
+                manager.broadcast_sync(project_id, {
+                    "type": "completed",
+                    "project_id": project_id,
+                    "scene_id": scene_id,
+                    "step": "dialogue",
+                    "dialogue_path": rel_path,
+                    "line_paths": result.get("line_paths") or []
+                })
+                return rel_path
+            raise RuntimeError(result.get("message", "Dialogue generation failed"))
+
+        except Exception as e:
+            logger.error(f"Error generating dialogue audio for scene {scene_id}: {e}")
+            manager.broadcast_sync(project_id, {
+                "type": "error",
+                "project_id": project_id,
+                "scene_id": scene_id,
+                "step": "dialogue",
+                "message": str(e)
+            })
+            raise
+
+    async def run_batch_dialogue_generation(self, project_id: str, request: Any):
+        """Background task to process a batch of scene dialogue generations."""
+        # Clear any old cancellation flags
+        if project_id in self.cancelled_projects:
+            self.cancelled_projects.remove(project_id)
+        if project_id in self.cancelled_dialogue_scenes:
+            self.cancelled_dialogue_scenes.pop(project_id)
+
+        import config
+        limit = getattr(config, 'CONCURRENT_GENERATION_LIMIT', 2)
+        logger.info(f"Using concurrency limit of {limit} for batch dialogue")
+        semaphore = asyncio.Semaphore(limit)
+
+        self.queued_dialogue_scenes[project_id] = set(request.scene_indices)
+
+        async def process_scene(scene_index):
+            if project_id in self.cancelled_projects:
+                return
+            if project_id in self.cancelled_dialogue_scenes and scene_index in self.cancelled_dialogue_scenes[project_id]:
+                return
+
+            async with semaphore:
+                try:
+                    if project_id in self.cancelled_projects:
+                        return
+                    if project_id in self.cancelled_dialogue_scenes and scene_index in self.cancelled_dialogue_scenes[project_id]:
+                        return
+
+                    if project_id in self.queued_dialogue_scenes and scene_index in self.queued_dialogue_scenes[project_id]:
+                        self.queued_dialogue_scenes[project_id].remove(scene_index)
+
+                    self.active_dialogue_scenes[project_id] = scene_index
+                    try:
+                        await self.regenerate_scene_dialogue(
+                            project_id, scene_index,
+                            tts_method=request.tts_method,
+                            tts_workflow=request.tts_workflow,
+                            voices=getattr(request, 'voices', None),
+                            output_mode=getattr(request, 'output_mode', None),
+                            speakers_mode=getattr(request, 'speakers_mode', None),
+                            voice_guidance=getattr(request, 'voice_guidance', None),
+                            seed=getattr(request, 'seed', None)
+                        )
+                    finally:
+                        self.active_dialogue_scenes.pop(project_id, None)
+                except Exception as e:
+                    logger.error(f"Batch dialogue error on scene {scene_index}: {str(e)}")
+                    manager.broadcast_sync(project_id, {
+                        "type": "error",
+                        "project_id": project_id,
+                        "scene_index": scene_index,
+                        "step": "dialogue",
+                        "message": str(e)
+                    })
+
+        logger.info(f"Starting batch dialogue generation for {len(request.scene_indices)} scenes")
+        tasks = [process_scene(idx) for idx in request.scene_indices]
+        await asyncio.gather(*tasks, return_exceptions=True)
+        logger.info(f"Completed batch dialogue generation for project {project_id}")
+
+    def cancel_scene_dialogue(self, project_id: str, scene_id):
+        """Mark a scene dialogue generation as cancelled."""
+        scene_id = str(scene_id)
+        if project_id not in self.cancelled_dialogue_scenes:
+            self.cancelled_dialogue_scenes[project_id] = set()
+        self.cancelled_dialogue_scenes[project_id].add(scene_id)
+        if project_id in self.queued_dialogue_scenes and scene_id in self.queued_dialogue_scenes[project_id]:
+            self.queued_dialogue_scenes[project_id].remove(scene_id)
+
+        if self.active_dialogue_scenes.get(project_id) == scene_id:
+            self._interrupt_scene_dialogue(project_id, scene_id)
+
+        logger.info(f"Marked scene {scene_id} dialogue in project {project_id} as cancelled.")
 
 
     async def replan_shots(
@@ -4880,6 +5263,87 @@ class GenerationService:
 
         return result_path
 
+    def _resolve_shot_voice_refs(self, project_id: str, shot: Dict[str, Any],
+                                 story: Optional[Dict[str, Any]],
+                                 mode: str):
+        """Resolve the voice attachment for an r2v H3 generation (Phase 5,
+        flag-gated by REF2VIDEO_VOICE_REFS).
+
+        - 'character_voice': the first speaking character's voice reference clip
+        - 'dialog_audio': the audio of the dialogue lines the shot speaks,
+          matched from the scene's dialogue_line_paths (≤3, the planned
+          ref_audios.ref_audio_0..2 limit)
+
+        Returns (absolute audio paths, <Audio N> attachment definitions).
+        """
+        from core.character_matching import resolve_character_name
+        from core.dialogue import shot_dialogue, speech_matches, scene_dialogue
+
+        story = story or {}
+        characters = [c for c in (story.get('characters') or []) if isinstance(c, dict)]
+        project_dir = self.project_manager.get_project_dir(project_id)
+
+        if mode == 'character_voice':
+            names = [c.get('name', '') for c in characters]
+            cast_field = (shot.get('characters') or '')
+            candidates = [c.strip() for c in cast_field.split(',') if c.strip()]
+            speaker = next(
+                (c for c in candidates if resolve_character_name(c, names)), None)
+            if not speaker:
+                logger.warning("[R2V] character_voice attachment: shot has no known cast "
+                               f"({cast_field!r}) — skipping")
+                return [], []
+            matched = resolve_character_name(speaker, names)
+            char = next((c for c in characters if c.get('name') == matched), None)
+            ref_rel = (char or {}).get('voice_reference_path') or ''
+            if not ref_rel.strip():
+                logger.warning(f"[R2V] character_voice attachment: character '{speaker}' has no "
+                               "voice reference — generate one in the Characters panel")
+                return [], []
+            abs_path = os.path.join(project_dir, ref_rel)
+            if not os.path.exists(abs_path):
+                logger.warning(f"[R2V] character_voice attachment: clip missing on disk: {ref_rel}")
+                return [], []
+            speaker_id = "(S1)" if shot_dialogue(shot) else None
+            return [abs_path], [{'name': matched, 'speaker': speaker_id}]
+
+        if mode == 'dialog_audio':
+            scene_id = shot.get('scene_id')
+            scene = next((s for s in (story.get('scenes') or [])
+                          if isinstance(s, dict) and str(s.get('scene_id')) == str(scene_id)), None)
+            if scene is None:
+                logger.warning(f"[R2V] dialog_audio attachment: scene {scene_id} not found — skipping")
+                return [], []
+            line_paths = scene.get('dialogue_line_paths') or []
+            if not line_paths:
+                logger.warning("[R2V] dialog_audio attachment: scene has no dialogue line audio — "
+                               "generate dialogue audio (per line) first")
+                return [], []
+            scripted = scene_dialogue(scene)
+            matched_indices = []
+            for spoken in shot_dialogue(shot):
+                for idx, entry in enumerate(scripted):
+                    if speech_matches(entry.get('line', ''), spoken):
+                        if idx not in matched_indices:
+                            matched_indices.append(idx)
+                        break
+            audio_paths, attachments = [], []
+            for idx in matched_indices[:3]:  # ≤3 audio slots (plan Q1)
+                if idx >= len(line_paths):
+                    continue
+                abs_path = os.path.join(project_dir, line_paths[idx])
+                if os.path.exists(abs_path):
+                    audio_paths.append(abs_path)
+                    entry = scripted[idx] if idx < len(scripted) else {}
+                    attachments.append({'name': entry.get('speaker') or 'the speaker', 'speaker': None})
+            if not audio_paths:
+                logger.warning("[R2V] dialog_audio attachment: none of the shot's spoken lines "
+                               "matched generated line audio — skipping")
+            return audio_paths, attachments
+
+        logger.warning(f"[R2V] Unknown voice_ref_mode '{mode}' — skipping")
+        return [], []
+
     async def _generate_single_video(self, project_id: str, shot: Dict[str, Any],
                                video_mode: Optional[str] = None,
                                workflow_path: Optional[str] = None,
@@ -4893,7 +5357,9 @@ class GenerationService:
                                gemini_mode: Optional[str] = None,
                                prompt_type: Optional[str] = None,
                                no_music: bool = False,
-                               seed: Optional[int] = None) -> str:
+                               no_dialog: bool = False,
+                               seed: Optional[int] = None,
+                               voice_ref_mode: Optional[str] = None) -> str:
         """Generate video for a single shot (synchronous)"""
         import shutil
         import config
@@ -4914,6 +5380,7 @@ class GenerationService:
         # r2v/t2v: compose the final prompt (voice-text embedding, <Picture>
         # pruning against actually-attached refs) and resolve reference images
         reference_images = None
+        reference_audios = None
         _vgt = (project_meta.get('video_generation_type') or 'i2v').lower()
         if _vgt in ('r2v', 't2v'):
             if mode != 'comfyui':
@@ -4937,6 +5404,23 @@ class GenerationService:
                 logger.warning(f"[COMPOSER] Shot {shot_index}: {'; '.join(composer_problems)}")
             if composed:
                 shot['video_prompt'] = composed
+
+            # Voice attachment (flag-gated Phase 5): a character voice
+            # reference or the shot's dialogue-line audio rides the workflow's
+            # [ref_audio_N] slots and is announced in the prompt as <Audio N>
+            if _vgt == 'r2v' and voice_ref_mode and voice_ref_mode != 'none':
+                if not getattr(config, 'REF2VIDEO_VOICE_REFS', False):
+                    logger.info("[R2V] voice_ref_mode requested but REF2VIDEO_VOICE_REFS is off — ignoring")
+                else:
+                    reference_audios, audio_speakers = self._resolve_shot_voice_refs(
+                        project_id, shot, story, voice_ref_mode)
+                    if reference_audios:
+                        from core.r2v_composer import append_audio_definitions
+                        shot['video_prompt'] = append_audio_definitions(
+                            shot.get('video_prompt') or '',
+                            audio_speakers)
+                        logger.info(f"[R2V] Shot {shot_index}: {len(reference_audios)} voice audio "
+                                    f"reference(s) attached ({voice_ref_mode})")
 
         # Resolve which prompt to use:
         # per-request prompt_type > per-shot prompt_type > project prompt_mode > 'video'
@@ -4963,6 +5447,19 @@ class GenerationService:
                 if stripped_prompt != current_prompt:
                     shot[prompt_field] = stripped_prompt
                     logger.info(f"[NO MUSIC] Shot {shot_index}: removed non_diegetic_music section from {prompt_field}")
+
+        # "No Dialog": strip every <d>...</d> speech block so H3 renders the
+        # clip without on-clip speech (the user lays their own generated/
+        # uploaded dialogue audio over it). Both fields are stripped because
+        # compile_workflow re-reads video_prompt when prompt_type is 'video'.
+        if no_dialog:
+            from core.dialogue import strip_speech_tags
+            for prompt_field in ('motion_prompt', 'video_prompt'):
+                current_prompt = shot.get(prompt_field) or ''
+                stripped_prompt = strip_speech_tags(current_prompt)
+                if stripped_prompt != current_prompt:
+                    shot[prompt_field] = stripped_prompt
+                    logger.info(f"[NO DIALOG] Shot {shot_index}: removed <d> speech blocks from {prompt_field}")
 
         # Resolve prompt append choice
         append_image_choice = append_image_prompt
@@ -5089,7 +5586,8 @@ class GenerationService:
                 template = load_workflow(workflow_path, video_length_seconds=shot_length, aspect_ratio=aspect_ratio, draft_low_res_video=draft_low_res_video, workflow_config=workflow_config, resolution=resolution)
                 wf = compile_workflow(template, shot, video_length_seconds=shot_length,
                                       workflow_config=workflow_config,
-                                      reference_images=reference_images)
+                                      reference_images=reference_images,
+                                      reference_audios=reference_audios)
 
                 # Sticky seeds: request seed > shot's stored video_seed > fresh
                 # random, injected into the workflow's [seed]-tagged node
@@ -5430,7 +5928,7 @@ class GenerationService:
         """Check if project uses the 'Then vs now Actor Face' director"""
         try:
             meta = self.project_manager.get_project(project_id)
-            director = meta.get('story_director') or meta.get('story_agent', '')
+            director = meta.get('scene_director') or meta.get('story_director') or meta.get('story_agent', '')
             # Match against the exact director name (likely includes the path)
             return "then_vs_now/then_vs_now_actor_faces" in director
         except Exception as e:

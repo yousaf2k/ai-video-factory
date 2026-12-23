@@ -13,7 +13,28 @@ This document provides detailed API documentation for all modules in the AI Vide
 build_story(idea: str, director: str = "default") -> dict
 ```
 
-Builds a complete story from a video idea.
+Builds a complete story from a video idea — the one-click composition of the
+two story stages below (identical LLM call sequence).
+
+```python
+generate_master_script(idea: str, director: str = "default",
+                       target_length: int = None,
+                       master_script_director: str = None) -> dict
+```
+
+Story stage 1: writes the master script (title, style, cast seeds and the
+script text). `master_script_director=None` resolves from the scene director's
+family (`resolve_master_script_director`).
+
+```python
+generate_scenes(idea: str, master_script: str, director: str = "default",
+                target_length: int = None, aspect_ratio: str = "16:9",
+                master_data: dict = None) -> dict
+```
+
+Story stage 2: breaks the saved master script into scenes; authoritative for
+title, style, cast and scenes. See [Story Stages](../features/STORY_STAGES.md)
+for the REST routes (`/script/generate`, `/script`, `/scenes/generate`).
 
 **Parameters:**
 - `idea` (str): The video concept or idea

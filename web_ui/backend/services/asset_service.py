@@ -54,6 +54,8 @@ PROJECT_MEDIA_DIRS = {
     "videos": "video",
     "narration": "audio",
     "audio": "audio",
+    "voices": "audio",
+    "dialogue": "audio",
     "editor": None,
 }
 

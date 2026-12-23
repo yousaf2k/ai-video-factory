@@ -275,7 +275,7 @@ def get_comfyui_input_directory(server: ComfyUIServer = None):
     return "ComfyUI/input"
 
 
-def _upload_input_image(server: ComfyUIServer, abs_image_path: str, relative_target: str) -> str:
+def _upload_input_image(server: ComfyUIServer, abs_image_path: str, relative_target: str, mime_hint: str = "image/png") -> str:
     """
     Upload a file into a server's input folder over HTTP — for servers whose
     input directory is not reachable from this machine (remote instance, or an
@@ -295,7 +295,7 @@ def _upload_input_image(server: ComfyUIServer, abs_image_path: str, relative_tar
         with open(abs_image_path, 'rb') as f:
             r = http_session.post(
                 upload_url,
-                files={"image": (filename, f, "image/png")},
+                files={"image": (filename, f, mime_hint)},
                 data={"subfolder": subfolder_target, "type": "input"},
                 timeout=15
             )
@@ -328,14 +328,35 @@ def prepare_comfyui_input_image(image_path):
     Returns:
         str: Relative path formatted for ComfyUI
     """
-    if not image_path:
-        return image_path
+    return _prepare_comfyui_input(image_path, "image/png")
+
+
+def prepare_comfyui_input_file(file_path, mime_hint="audio/mpeg"):
+    """
+    Prepare an arbitrary file (e.g. a voice reference audio clip for a
+    Drama3LoadReferenceAudio node) for a server input node — same mechanics as
+    prepare_comfyui_input_image, with a configurable upload mime hint.
+
+    Args:
+        file_path (str): Absolute or relative path to the file
+        mime_hint (str): Mime type used when uploading over HTTP
+
+    Returns:
+        str: Relative path formatted for ComfyUI
+    """
+    return _prepare_comfyui_input(file_path, mime_hint)
+
+
+def _prepare_comfyui_input(file_path, mime_hint):
+    """Shared body of prepare_comfyui_input_image / prepare_comfyui_input_file."""
+    if not file_path:
+        return file_path
 
     # Resolve to absolute path
-    abs_image_path = config.resolve_path(image_path)
+    abs_image_path = config.resolve_path(file_path)
     if not os.path.exists(abs_image_path):
-        logger.warning(f"Input image path does not exist: {abs_image_path}")
-        return image_path
+        logger.warning(f"Input file path does not exist: {abs_image_path}")
+        return file_path
 
     comfy_input_dir = get_comfyui_input_directory()
     if not comfy_input_dir:
@@ -345,7 +366,7 @@ def prepare_comfyui_input_image(image_path):
     if os.path.isdir(comfy_input_dir):
         norm_comfy_input_dir = comfy_input_dir.replace('\\', '/').rstrip('/')
 
-        # If the image is already inside the ComfyUI input directory, return relative path
+        # If the file is already inside the ComfyUI input directory, return relative path
         if norm_abs_image_path.startswith(norm_comfy_input_dir + '/'):
             return norm_abs_image_path[len(norm_comfy_input_dir) + 1:]
 
@@ -365,7 +386,7 @@ def prepare_comfyui_input_image(image_path):
     server = comfyui_servers.current_server()
     configured_local_dir = bool(server.input_dir) and _is_local_host(server.url)
     if not os.path.isdir(comfy_input_dir) and not configured_local_dir:
-        return _upload_input_image(server, abs_image_path, relative_target)
+        return _upload_input_image(server, abs_image_path, relative_target, mime_hint=mime_hint)
 
     # Destination inside ComfyUI input folder
     dest_path = os.path.normpath(os.path.join(comfy_input_dir, relative_target))
@@ -374,13 +395,13 @@ def prepare_comfyui_input_image(image_path):
     try:
         os.makedirs(os.path.dirname(dest_path), exist_ok=True)
         shutil.copy2(abs_image_path, dest_path)
-        logger.info(f"Copied input image to ComfyUI input directory: {dest_path}")
+        logger.info(f"Copied input file to ComfyUI input directory: {dest_path}")
         return relative_target.replace('\\', '/')
     except Exception as e:
-        logger.error(f"Failed to copy image to ComfyUI input directory: {e}")
+        logger.error(f"Failed to copy file to ComfyUI input directory: {e}")
 
         # As fallback, try uploading via HTTP
-        return _upload_input_image(server, abs_image_path, relative_target)
+        return _upload_input_image(server, abs_image_path, relative_target, mime_hint=mime_hint)
 
 
 def submit(workflow, server: ComfyUIServer = None):

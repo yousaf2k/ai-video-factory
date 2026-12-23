@@ -2,9 +2,19 @@
 
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { Character, CharacterVariant, AssetEntry } from '@/types';
-import { Sparkles, RefreshCw, Save, FolderOpen, Plus, Trash2 } from 'lucide-react';
+import { Sparkles, RefreshCw, Save, FolderOpen, Plus, Trash2, Mic, Upload, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
 import { ImageLightbox } from '@/components/ui/ImageLightbox';
 import { GenerationDialog } from '../shots/GenerationDialog';
 import AssetPickerDialog from '../assets/AssetPickerDialog';
@@ -304,6 +314,180 @@ export default function CharacterReferenceUpload({
     ? selectedVariant
     : (variants[0]?.key || 'character');
 
+  // ---------------- Voice reference (Drama3 voice cloning) ----------------
+  const [voiceGenerating, setVoiceGenerating] = useState(false);
+  const [voiceUploading, setVoiceUploading] = useState(false);
+  const [showVoiceDialog, setShowVoiceDialog] = useState(false);
+  const [voiceSampleText, setVoiceSampleText] = useState("");
+  const [voiceSeed, setVoiceSeed] = useState<number | "">("");
+  const [encodeUpload, setEncodeUpload] = useState(true);
+  const voiceFileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleGenerateVoice = async () => {
+    setVoiceGenerating(true);
+    try {
+      await api.generateCharacterVoice(projectId, characterIndex, {
+        sample_text: voiceSampleText.trim() || undefined,
+        seed: voiceSeed !== "" ? Number(voiceSeed) : undefined,
+      });
+      setShowVoiceDialog(false);
+      toast.success('Voice generation started — the clip and Drama3 voice appear here when ready');
+      if (onUpdate) onUpdate();
+    } catch (error) {
+      console.error('Failed to start voice generation:', error);
+      toast.error(`Failed to start voice generation: ${error}`);
+    } finally {
+      setVoiceGenerating(false);
+    }
+  };
+
+  const handleUploadVoice = async (file: File) => {
+    if (onBeforeUpload) {
+      try { await onBeforeUpload(); } catch (err) { return; }
+    }
+    setVoiceUploading(true);
+    try {
+      const result = await api.uploadCharacterVoice(projectId, characterIndex, file, encodeUpload);
+      toast.success(`Voice reference uploaded${result.encoding ? ' — Drama3 encoding started' : ''}`);
+      if (onUpdate) onUpdate();
+    } catch (error: any) {
+      console.error('Failed to upload voice:', error);
+      toast.error(`Failed to upload voice: ${error?.response?.data?.detail || error}`);
+    } finally {
+      setVoiceUploading(false);
+    }
+  };
+
+  const handleDeleteVoice = async () => {
+    try {
+      await api.deleteCharacterVoice(projectId, characterIndex);
+      toast.success('Voice reference deleted');
+      if (onUpdate) onUpdate();
+    } catch (error) {
+      console.error('Failed to delete voice:', error);
+      toast.error(`Failed to delete voice: ${error}`);
+    }
+  };
+
+  const voiceSection = (
+    <div className="rounded-lg border p-3 space-y-2">
+      <div className="flex items-center justify-between">
+        <h4 className="text-sm font-medium flex items-center gap-1.5">
+          <Mic className="w-4 h-4 text-primary" /> Voice
+        </h4>
+        {character.drama3_voice && (
+          <span className="text-[10px] px-1.5 py-0.5 rounded bg-green-50 text-green-700 border border-green-200 dark:bg-green-900/20 dark:text-green-400 dark:border-green-800">
+            Drama3 voice ready
+          </span>
+        )}
+      </div>
+      {character.voice_reference_path && (
+        <audio
+          src={`/api/projects/${projectId}/voices/${character.voice_reference_path.split('/').pop()}`}
+          controls
+          className="h-8 w-full"
+        />
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button variant="outline" size="sm" className="h-7 gap-1 text-xs" onClick={() => setShowVoiceDialog(true)} disabled={voiceGenerating}>
+          {voiceGenerating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+          Generate Test Voice
+        </Button>
+        <Button variant="outline" size="sm" className="h-7 gap-1 text-xs" onClick={() => voiceFileInputRef.current?.click()} disabled={voiceUploading}>
+          {voiceUploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+          Upload Voice
+        </Button>
+        {(character.voice_reference_path || character.drama3_voice) && (
+          <Button variant="ghost" size="icon" className="h-7 w-7 text-destructive hover:text-destructive hover:bg-destructive/10" onClick={handleDeleteVoice} title="Delete voice reference">
+            <Trash2 className="w-3.5 h-3.5" />
+          </Button>
+        )}
+        <input
+          ref={voiceFileInputRef}
+          type="file"
+          accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.flac"
+          className="hidden"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) handleUploadVoice(file);
+            e.target.value = "";
+          }}
+        />
+        <label className="flex items-center gap-1 text-[10px] text-muted-foreground cursor-pointer">
+          <input type="checkbox" className="w-3 h-3 accent-primary" checked={encodeUpload} onChange={(e) => setEncodeUpload(e.target.checked)} />
+          Encode for Drama3 after upload
+        </label>
+      </div>
+      {character.drama3_voice && (
+        <p className="text-[10px] text-muted-foreground truncate" title={character.drama3_voice}>
+          Encoded: {character.drama3_voice} — dialogue and narration speak with this voice
+        </p>
+      )}
+      {character.voice_type && (
+        <p className="text-[10px] text-muted-foreground" dir="auto">
+          Voice description (shapes generated voices): {character.voice_type}
+        </p>
+      )}
+
+      <Dialog open={showVoiceDialog} onOpenChange={setShowVoiceDialog}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Generate Test Voice</DialogTitle>
+            <DialogDescription>
+              Drama3 speaks a short sample (voice shaped by the character's voice description), saves it as the reference clip and encodes it as the character's reusable Drama3 voice.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-2">
+            <div className="space-y-1">
+              <label className="text-xs text-muted-foreground">Sample line (optional)</label>
+              <Textarea
+                value={voiceSampleText}
+                onChange={(e) => setVoiceSampleText(e.target.value)}
+                placeholder="Leave empty for the default sample line…"
+                className="min-h-[70px] text-sm"
+                dir="auto"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs text-muted-foreground">Seed (empty = keep character's seed, else random)</label>
+              <Input
+                type="number"
+                value={voiceSeed}
+                onChange={(e) => setVoiceSeed(e.target.value === "" ? "" : Number(e.target.value))}
+                className="h-8 text-sm"
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShowVoiceDialog(false)}>Cancel</Button>
+            <Button onClick={handleGenerateVoice} disabled={voiceGenerating}>
+              {voiceGenerating && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
+              Generate
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+
+  // Voice-only characters (the Narrator) carry no appearance — only voice
+  // controls. Rendering the sheets UI for them would generate an empty sheet.
+  if (character.voice_only) {
+    return (
+      <div className="space-y-4">
+        <div className="flex items-center justify-between">
+          <h4 className="text-sm font-medium text-gray-900 dark:text-gray-100">
+            Narrator Voice
+          </h4>
+          <span className="text-xs text-gray-500">
+            Voice-only character — narration and dialogue speak with this voice
+          </span>
+        </div>
+        {voiceSection}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
@@ -314,6 +498,8 @@ export default function CharacterReferenceUpload({
           Upload or generate photos for character consistency
         </span>
       </div>
+
+      {voiceSection}
 
       {/* Age Display */}
       {(character.then_age || character.now_age) && (

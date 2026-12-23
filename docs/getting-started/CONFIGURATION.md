@@ -215,11 +215,12 @@ STORY_DIRECTOR = "default"
 SHOTS_DIRECTOR = "default"
 ```
 
-**Directors** are prompt templates stored as `.md` files under `directors/story/`
-and `directors/shots/` (with subdirectory families such as `asmr/`,
-`documentary/`, `movie/`, `then_vs_now/`, `cameras/`, `styles/`). They are
-selected per project in the new-project dialog and can be created on the
-Directors page.
+**Directors** are prompt templates stored as `.md` files under
+`directors/master_script/`, `directors/scenes/` and `directors/shots/` (with
+subdirectory families such as `asmr/`, `documentary/`, `movie/`,
+`then_vs_now/`, `cameras/`, `styles/`). They are selected per project in the
+new-project dialog and can be created on the Directors page. See
+[Story Stages](../features/STORY_STAGES.md).
 
 ### 7. Narration/TTS Configuration
 
@@ -247,6 +248,43 @@ TTS seeds — for Drama3 the seed picks the voice, so a stable seed reproduces
 the same voice. Pick the workflow via `TTS_WORKFLOW` (or the Configuration
 page's "TTS Workflow" dropdown shown for the ComfyUI method); `default`
 follows the first discovered workflow. Example: `drama3_text_to_speech`.
+
+**Narrator voice slot:** `drama3_text_to_speech` also carries an optional
+`[voice_in]` Drama3LoadVoice slot. When the story's voice-only **Narrator**
+character has an encoded Drama3 voice (Characters panel), narration speaks
+with it — the narration script is tagged `<|speaker:0|>` so the wired slot
+actually engages (Drama3 maps voice slots to tagged speaker lines only), and
+`voice_guidance` is raised to `NARRATOR_VOICE_GUIDANCE` (default 1.0) so the
+take adheres to the reference voice instead of drifting. The slot is pruned
+when unset so the model invents a seed-shaped voice as before.
+
+**Voice-reference workflows** are excluded from TTS discovery and are driven
+by `config.VOICE_REFERENCE_WORKFLOWS` instead: `drama3_voice_test` (generate a
+character test voice + encode it in one run), `drama3_voice_encode` (encode an
+uploaded clip via Qwen3-ASR) and `drama3_dialogue` (multi-speaker dialogue
+with per-speaker Drama3LoadVoice slots, `[voice_slot_0..4]`). See
+[Movie Dialogue](../features/MOVIE_DIALOGUE.md) for the character-voice and
+dialogue-audio flow.
+
+### 8. Dialogue Audio```python
+# Dialogue audio provider: "comfyui" (Drama3 multi-speaker with character
+# voice references), "local" (edge-tts, one call per line), "elevenlabs"
+DIALOGUE_TTS_METHOD = "comfyui"
+
+# Drama3 take mode: "auto" (by speaker count), or one of the node's exact
+# modes ("one take per line", "one take per speaker", ...)
+DIALOGUE_SPEAKERS_MODE = "auto"
+
+# Drama3 voice_guidance when several voice slots are wired (~2x render time)
+DIALOGUE_VOICE_GUIDANCE = 1.0
+
+# Silence (seconds) between lines when per-line clips are stitched
+DIALOGUE_LINE_GAP = 0.6
+
+# H3 video voice attachment — inert until the node gains ref_audios inputs
+# and the r2v workflows carry [ref_audio_N] slots
+REF2VIDEO_VOICE_REFS = False
+```
 
 ### 8. ElevenLabs Configuration```python
 # Get your API key from: https://elevenlabs.io/app/settings/api-keys

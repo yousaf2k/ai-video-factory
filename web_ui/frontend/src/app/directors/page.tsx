@@ -46,8 +46,14 @@ import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { NewDirectorDialog } from "@/components/directors/NewDirectorDialog";
 
-type DirectorType = "story" | "shots";
+type DirectorType = "master_script" | "scenes" | "shots";
 type SelectedFile = { type: DirectorType; file: DirectorFileRef };
+
+const TYPE_LABELS: Record<DirectorType, string> = {
+  master_script: "Master Script",
+  scenes: "Scenes",
+  shots: "Shots",
+};
 
 const GROUP_LABELS: Record<string, string> = {
   _base: "Base",
@@ -87,7 +93,7 @@ function findIncludeTarget(
 export default function DirectorsPage() {
   const { data: tree, isLoading: isLoadingTree } = useDirectorTree();
 
-  const [directorType, setDirectorType] = useState<DirectorType>("story");
+  const [directorType, setDirectorType] = useState<DirectorType>("scenes");
   const [selectedCatId, setSelectedCatId] = useState<string | null>(null);
   const [selectedFile, setSelectedFile] = useState<SelectedFile | null>(null);
   const [search, setSearch] = useState("");
@@ -287,19 +293,19 @@ export default function DirectorsPage() {
         {/* Pane 1: Type + Categories */}
         <div className="border rounded-lg overflow-hidden flex flex-col lg:h-full max-h-[40vh] lg:max-h-none">
           <div className="p-2 border-b bg-muted/50">
-            <div className="grid grid-cols-2 gap-1 bg-card border rounded-md p-1">
-              {(["story", "shots"] as DirectorType[]).map((t) => (
+            <div className="grid grid-cols-3 gap-1 bg-card border rounded-md p-1">
+              {(Object.keys(TYPE_LABELS) as DirectorType[]).map((t) => (
                 <button
                   key={t}
                   onClick={() => setDirectorType(t)}
                   className={cn(
-                    "px-3 py-1.5 text-sm rounded-sm capitalize transition-colors",
+                    "px-2 py-1.5 text-sm rounded-sm transition-colors whitespace-nowrap",
                     directorType === t
                       ? "bg-primary text-primary-foreground"
                       : "text-muted-foreground hover:bg-muted"
                   )}
                 >
-                  {t}
+                  {TYPE_LABELS[t]}
                 </button>
               ))}
             </div>

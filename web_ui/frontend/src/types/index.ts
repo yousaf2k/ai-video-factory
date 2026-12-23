@@ -58,6 +58,13 @@ export interface Character {
   personality?: string;
   attire?: string;
   variants?: CharacterVariant[];
+  // Voice reference (generate a test voice or upload a clip; encode once as a
+  // Drama3 voice so dialogue/narration always speak with the same voice)
+  voice_reference_path?: string;
+  drama3_voice?: string;
+  tts_voice?: string;
+  voice_only?: boolean;
+  voice_seed?: number;
 }
 
 /** Recurring prop that gets a product reference sheet (r2v projects) */
@@ -69,6 +76,7 @@ export interface Prop {
 }
 
 export interface ProjectStep {
+  script: boolean;
   story: boolean;
   scene_graph: boolean;
   shots: boolean;
@@ -91,7 +99,9 @@ export interface Project {
   project_id: string;
   timestamp: string;
   idea: string;
-  story_director?: string;
+  scene_director?: string;
+  master_script_director?: string;
+  master_script_hash?: string;
   shots_director?: string;
   prompt_mode?: "video" | "motion";
   started_at: string;
@@ -112,6 +122,8 @@ export interface Project {
   total_duration?: number;
   max_shot_duration?: number;
   project_type?: ProjectType; // from project metadata
+  prompts_file?: string;      // set when the project was created from a prompts file
+  scenes_stale?: boolean;     // scenes exist but the master script changed since
   story?: Story;
   shots?: Shot[];
 }
@@ -182,6 +194,10 @@ export interface Scene {
   scene_duration?: number;
   narration_path?: string;
   narration_paths?: string[];
+  /** Active scene dialogue audio (combined file), all variations, per-line clips */
+  dialogue_path?: string;
+  dialogue_paths?: string[];
+  dialogue_line_paths?: string[];
   music_prompt?: string;
   music_path?: string;
   music_paths?: string[];
@@ -190,6 +206,7 @@ export interface Scene {
   // then reused.
   narration_seed?: number | null;
   music_seed?: number | null;
+  dialogue_seed?: number | null;
   set_prompt?: string;
   scene_image_path?: string;
   background_image_path?: string;
@@ -267,7 +284,8 @@ export interface CreateProjectRequest {
   idea: string;
   project_id?: string;
   project_type: ProjectType;
-  story_director?: string;
+  scene_director?: string;
+  master_script_director?: string;
   shots_director?: string;
   prompt_mode?: "video" | "motion";
   total_duration?: number;
@@ -281,13 +299,23 @@ export interface CreateProjectRequest {
 export interface UpdateProjectRequest {
   idea?: string;
   completed?: boolean;
-  story_director?: string;
+  scene_director?: string;
+  master_script_director?: string;
   shots_director?: string;
   prompt_mode?: "video" | "motion";
   aspect_ratio?: "16:9" | "9:16" | "21:8";
   video_generation_type?: VideoGenerationType;
   r2v_mode?: R2vMode;
   max_shot_duration?: number;
+}
+
+/** GET /api/projects/{id}/script — the master script and the state of its scenes */
+export interface MasterScriptResponse {
+  master_script: string;
+  master_script_director?: string;
+  scene_director?: string;
+  has_scenes: boolean;
+  scenes_stale: boolean;
 }
 
 export interface GlobalConfig {
@@ -307,6 +335,8 @@ export interface GlobalConfig {
   available_music_workflows?: string[];
   available_tts_workflows?: string[];
   music_generation_mode?: string;
+  /** H3 voice attachment (Phase 5) — dialog offers the tri-state only when on */
+  ref2video_voice_refs?: boolean;
   playwright_browser?: string;
   gemini_watermark_tool_image?: string;
   gemini_watermark_tool_video?: string;
@@ -645,9 +675,12 @@ export interface Director {
 }
 
 export interface DirectorsByType {
-  story: Director[];
+  master_script: Director[];
+  scenes: Director[];
   shots: Director[];
-  narration: Director[];
+  /** @deprecated pre-rename alias of `scenes` */
+  story?: Director[];
+  narration?: Director[];
 }
 
 // Directors editor: hierarchical tree of director files
@@ -667,7 +700,8 @@ export interface DirectorCategory {
 }
 
 export type DirectorTree = {
-  story: DirectorCategory[];
+  master_script: DirectorCategory[];
+  scenes: DirectorCategory[];
   shots: DirectorCategory[];
 };
 

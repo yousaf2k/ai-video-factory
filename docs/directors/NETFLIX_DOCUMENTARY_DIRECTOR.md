@@ -37,7 +37,7 @@ The `netflix_documentary` director creates gripping, binge-worthy dramatic docum
 ## Usage
 
 ### In the Web UI
-1. Create a new project and pick **netflix_documentary** as the story director
+1. Create a new project and pick **netflix_documentary** as the scene director
 2. Enter your idea, e.g. *"A small town where five people disappeared without trace"*
 3. Click **Generate Story**, then continue through scenes, shots, images and videos
 
@@ -48,7 +48,7 @@ curl -X POST http://127.0.0.1:8000/api/projects \
   -H "Content-Type: application/json" \
   -d '{
     "idea": "A small town where five people disappeared without trace",
-    "story_director": "netflix_documentary"
+    "scene_director": "netflix_documentary"
   }'
 ```
 
@@ -249,7 +249,7 @@ A family moves into a home where the previous owner vanished. They discover reco
 
 ## File Locations
 
-- **Director**: `directors/story/documentary/netflix_documentary.md`
+- **Director**: `directors/scenes/documentary/netflix_documentary.md`
 - **Documentation**: `NETFLIX_DOCUMENTARY_DIRECTOR.md`
 
 ## Netflix Reference Style

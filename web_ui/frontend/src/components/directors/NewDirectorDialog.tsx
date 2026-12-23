@@ -26,7 +26,7 @@ import {
 } from "@/components/ui/select";
 import type { DirectorCategory } from "@/types";
 
-export type DirectorType = "story" | "shots";
+export type DirectorType = "master_script" | "scenes" | "shots";
 
 interface NewDirectorDialogProps {
   open: boolean;
@@ -57,10 +57,24 @@ const isValidSegment = (s: string) => /^[a-z0-9][a-z0-9_-]*$/.test(s);
  * content invariant requires nothing after the last placeholder. */
 function starterContent(type: DirectorType, title: string): string {
   const label = title.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
-  if (type === "story") {
+  if (type === "master_script") {
     return [
-      `You are the ${label} story director for an AI video generation pipeline.`,
-      "Turn the user's idea into a complete story treatment in this style.",
+      `You are the ${label} master script director for an AI video generation pipeline.`,
+      "Write the master script (the story the scenes will be built from) in this style.",
+      "",
+      "## Rules",
+      "- Tell the complete story: premise, cast, acts and key beats — scenes come later.",
+      "- Compose shared prompt files with {{include:name}} directives when needed.",
+      "",
+      "## User's Idea",
+      "{USER_INPUT}",
+      "",
+    ].join("\n");
+  }
+  if (type === "scenes") {
+    return [
+      `You are the ${label} scene director for an AI video generation pipeline.`,
+      "Turn the master script into a complete scene breakdown in this style.",
       "",
       "## Rules",
       "- Keep tone, pacing and visual style consistent with the director's premise.",
@@ -140,9 +154,9 @@ export function NewDirectorDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>New {directorType} director</DialogTitle>
+          <DialogTitle>New {directorType.replace("_", " ")} director</DialogTitle>
           <DialogDescription>
-            Creates a {directorType} director markdown file. You can edit its prompt right after.
+            Creates a {directorType.replace("_", " ")} director markdown file. You can edit its prompt right after.
           </DialogDescription>
         </DialogHeader>
 

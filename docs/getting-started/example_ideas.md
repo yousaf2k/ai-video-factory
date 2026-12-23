@@ -7,7 +7,7 @@ This directory contains example video ideas for the AI Video Factory.
 
 1. Start the web UI (`python web_ui/start.py`) and click **New Project**
 2. Copy one of the example ideas below into the **idea** field
-3. Pick a story director and shots director, then generate
+3. Pick a scene director and shots director, then generate
 
 ## Example Ideas
 

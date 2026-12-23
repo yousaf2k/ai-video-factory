@@ -130,8 +130,9 @@ def test_narration_seed_flows_through_core(monkeypatch, tmp_path):
 
     captured = {}
 
-    def fake_comfyui(script, output_path, workflow_name, voice, seed=None):
+    def fake_comfyui(script, output_path, workflow_name, voice, seed=None, voice_slot=None):
         captured["seed"] = seed
+        captured["voice_slot"] = voice_slot
         return output_path
 
     monkeypatch.setattr(ng, "_generate_with_comfyui", fake_comfyui)

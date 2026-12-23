@@ -67,7 +67,7 @@ The Prehistoric POV (Point of View) directors create immersive first-person dino
 
 ### Generate a POV Story
 
-Create a project in the web UI with story director **prehistoric_pov** and the idea
+Create a project in the web UI with scene director **prehistoric_pov** and the idea
 *"Time traveler encounters T-Rex in Cretaceous forest"*, then click **Generate Story**.
 
 **Expected Output**:
@@ -474,7 +474,7 @@ Choose movement appropriate to scene emotion:
 
 ### 1. Generate Story with POV Director
 
-Create a project in the web UI with story director **prehistoric_pov** and the idea
+Create a project in the web UI with scene director **prehistoric_pov** and the idea
 *"Time traveler documents Triceratops herd in Cretaceous forest, encounters danger"*, then
 click **Generate Story**.
 

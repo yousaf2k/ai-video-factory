@@ -45,6 +45,8 @@ def test_tools_registered():
         "list_projects", "create_project", "update_project",
         "delete_project", "duplicate_project",
         "get_story", "update_story", "generate_story",
+        "generate_master_script", "get_master_script", "update_master_script",
+        "generate_scenes",
         "update_scene", "add_scene", "delete_scene",
         "list_characters", "add_character", "update_character", "delete_character",
         "list_shots", "get_shot", "update_shot", "add_shot", "delete_shot",
@@ -113,8 +115,9 @@ def test_list_directors_is_compact():
     result = _run("list_directors", {})
     assert result["ok"] is True
     tree = result["result"]
-    assert set(tree) == {"story", "shots"}
-    assert "documentary/default" in tree["story"]
+    assert set(tree) == {"master_script", "scenes", "shots"}
+    assert "documentary/default" in tree["scenes"]
+    assert "documentary/default" in tree["master_script"]
     assert all(isinstance(v, list) for v in tree.values())
     assert len(json.dumps(tree)) < 8000
 

@@ -13,6 +13,8 @@ import { useCallback, useState } from "react";
 import { api, getApiErrorMessage } from "@/services/api";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
+import { MasterScriptEditor } from "@/components/scenes/MasterScriptEditor";
+import { ProjectType } from "@/types";
 import { RefreshCw, ImageIcon, X, Copy, Globe, Search, MessageSquare, Tag, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { GenerationDialog, GenerationConfig } from "@/components/shots/GenerationDialog";
@@ -178,13 +180,58 @@ export default function ProjectDetailPage() {
   const handleGenerateStory = async () => {
     try {
       setIsGeneratingStory(true);
-      await api.generateStory(projectId, project?.story_director || "default");
+      await api.generateStory(projectId, project?.scene_director || "default");
       queryClient.invalidateQueries({ queryKey: ["project", projectId] });
       queryClient.invalidateQueries({ queryKey: ["projects"] });
       toast.success("Story generated successfully!");
     } catch (error) {
       console.error("Failed to generate story:", error);
       toast.error(getApiErrorMessage(error, "Failed to generate story. Please try again."));
+    } finally {
+      setIsGeneratingStory(false);
+    }
+  };
+
+  // Staged flow (documentary/movie, not prompts-file): master script first,
+  // scenes from it on demand. ThenVsNow/ASMR/prompts-file keep the combined call.
+  const useStages =
+    project?.project_type === ProjectType.Documentary ||
+    project?.project_type === ProjectType.Movie
+      ? !project?.prompts_file
+      : false;
+  const hasScript = !!(project?.story?.master_script || "").trim();
+  const hasScenes = (project?.story?.scenes?.length || 0) > 0;
+  // Last failure of the first stage the project actually runs
+  const stageError = useStages
+    ? project?.errors?.script || project?.errors?.story
+    : project?.errors?.story;
+
+  const handleGenerateScript = async () => {
+    try {
+      setIsGeneratingStory(true);
+      await api.generateMasterScript(projectId);
+      queryClient.invalidateQueries({ queryKey: ["project", projectId] });
+      queryClient.invalidateQueries({ queryKey: ["projects"] });
+      toast.success("Master script generated — review it, then generate the scenes.");
+    } catch (error) {
+      console.error("Failed to generate master script:", error);
+      toast.error(getApiErrorMessage(error, "Failed to generate master script. Please try again."));
+    } finally {
+      setIsGeneratingStory(false);
+    }
+  };
+
+  const handleGenerateEverything = async () => {
+    try {
+      setIsGeneratingStory(true);
+      await api.generateMasterScript(projectId);
+      await api.generateScenes(projectId);
+      queryClient.invalidateQueries({ queryKey: ["project", projectId] });
+      queryClient.invalidateQueries({ queryKey: ["projects"] });
+      toast.success("Master script and scenes generated.");
+    } catch (error) {
+      console.error("Failed to generate story stages:", error);
+      toast.error(getApiErrorMessage(error, "Story generation failed. Please try again."));
     } finally {
       setIsGeneratingStory(false);
     }
@@ -361,8 +408,9 @@ export default function ProjectDetailPage() {
       </div>
 
       {/* Story missing / failed banner — without a story the pipeline is stuck
-          here, so offer an explicit (re)try instead of a perpetual "In Progress" */}
-      {!project.completed && project.steps && !project.steps.story && (
+          here, so offer an explicit (re)try instead of a perpetual "In Progress".
+          Staged types lead with the master script instead. */}
+      {!project.completed && project.steps && !hasScenes && (useStages ? !hasScript : !project.steps.story) && (
         <div className="mb-8 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="min-w-0">
             <div className="flex items-center gap-2 mb-1">
@@ -373,10 +421,10 @@ export default function ProjectDetailPage() {
               )}
               <p className="text-sm font-semibold text-amber-500">
                 {storyGenerating
-                  ? "Generating story…"
-                  : project.errors?.story
+                  ? (useStages ? "Generating master script…" : "Generating story…")
+                  : stageError
                     ? "Story generation failed"
-                    : "Story not generated yet"}
+                    : (useStages ? "No master script yet" : "Story not generated yet")}
               </p>
             </div>
             {storyGenerating ? (
@@ -384,28 +432,53 @@ export default function ProjectDetailPage() {
                 The AI Agent is writing the story (10–60s) — this page updates
                 automatically when it's ready.
               </p>
-            ) : project.errors?.story ? (
+            ) : stageError ? (
               <p className="text-xs text-muted-foreground break-words">
-                {project.errors.story}
+                {stageError}
               </p>
             ) : (
               <p className="text-xs text-muted-foreground">
-                Generate the story to unlock scenes, shots, and rendering.
+                {useStages
+                  ? "Generate the master script first — then review or edit it and turn it into scenes."
+                  : "Generate the story to unlock scenes, shots, and rendering."}
               </p>
             )}
           </div>
-          <Button
-            onClick={handleGenerateStory}
-            disabled={isGeneratingStory || storyGenerating}
-            className="shrink-0"
-          >
-            <RefreshCw className={`w-4 h-4 mr-2 ${isGeneratingStory ? "animate-spin" : ""}`} />
-            {isGeneratingStory
-              ? "Generating Story..."
-              : project.errors?.story
-                ? "Retry Story Generation"
-                : "Generate Story"}
-          </Button>
+          {useStages ? (
+            <div className="flex gap-2 shrink-0">
+              <Button
+                onClick={handleGenerateScript}
+                disabled={isGeneratingStory || storyGenerating}
+              >
+                <RefreshCw className={`w-4 h-4 mr-2 ${isGeneratingStory ? "animate-spin" : ""}`} />
+                {isGeneratingStory
+                  ? "Generating..."
+                  : project.errors?.script
+                    ? "Retry Script Generation"
+                    : "Generate Master Script"}
+              </Button>
+              <Button
+                variant="outline"
+                onClick={handleGenerateEverything}
+                disabled={isGeneratingStory || storyGenerating}
+              >
+                Generate Everything
+              </Button>
+            </div>
+          ) : (
+            <Button
+              onClick={handleGenerateStory}
+              disabled={isGeneratingStory || storyGenerating}
+              className="shrink-0"
+            >
+              <RefreshCw className={`w-4 h-4 mr-2 ${isGeneratingStory ? "animate-spin" : ""}`} />
+              {isGeneratingStory
+                ? "Generating Story..."
+                : project.errors?.story
+                  ? "Retry Story Generation"
+                  : "Generate Story"}
+            </Button>
+          )}
           {!storyGenerating && (
             <Link
               href={`/projects/${projectId}/edit`}
@@ -417,10 +490,17 @@ export default function ProjectDetailPage() {
         </div>
       )}
 
-      {/* Shots missing banner — the story is ready but shots were never planned,
-          so offer one-click shot planning instead of an empty Shots Board */}
+      {/* Master script editor — staged types with a script: review/edit it and
+          drive stage 2 (scenes) from here */}
+      {useStages && hasScript && (
+        <MasterScriptEditor project={project} />
+      )}
+
+      {/* Shots missing banner — the scenes are ready but shots were never
+          planned, so offer one-click shot planning instead of an empty Shots Board */}
       {!project.completed && !project.errors?.story && !storyGenerating &&
-        (project.steps?.story || !!project.story) && totalShotsCount === 0 && (
+        (useStages ? hasScenes : (project.steps?.story || !!project.story)) &&
+        totalShotsCount === 0 && (
         <div className="mb-8 rounded-xl border border-indigo-500/30 bg-indigo-500/5 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="min-w-0">
             <div className="flex items-center gap-2 mb-1">

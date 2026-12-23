@@ -72,7 +72,9 @@ class QueueItem(BaseModel):
     append_image_prompt: Optional[str] = Field(None, description="Append image prompt position ('none', 'start', 'end')")
     generate_soundfx: bool = Field(default=False, description="Auto-generate sound FX after video generation")
     no_music: bool = Field(default=False, description="Strip the non_diegetic_music section from the H3 video prompt")
+    no_dialog: bool = Field(default=False, description="Strip all <d>...</d> speech blocks from the H3 video prompt")
     draft_low_res_video: bool = Field(default=False, description="Generate video at half resolution (divisible by 16)")
+    voice_ref_mode: Optional[str] = Field(None, description="Voice attachment for r2v video generation: none/character_voice/dialog_audio")
 
     # scene_id arrives as a number from legacy callers — coerce to text
     _coerce_scene = scene_id_validator('scene_id')

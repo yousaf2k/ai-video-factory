@@ -228,29 +228,76 @@ def validate_and_adjust_scene_durations(story, target_length, tolerance=0.15):
     return False, actual_total, difference, adjusted_story
 
 
-def resolve_master_script_director(director_name: str = "default") -> str:
-    """
-    Pick the Pass-1 master script director for a story director.
+# Director types of the two story stages (the third, shots, lives in shot_planner)
+MASTER_SCRIPT_TYPE = "master_script"
+SCENES_TYPE = "scenes"
+# Every scene-director family without master script directors of its own — and
+# every bare director name, which belongs to the documentary family — uses this
+# one (a director id of the master_script type, like the ids in /api/config/directors)
+DEFAULT_MASTER_SCRIPT_DIRECTOR = "documentary/default"
 
-    A story family (e.g. ``movie``, ``documentary``) ships its own Pass-1
-    prompt as ``<family>/_base/master_script.md``; families without one
-    (and bare director names) fall back to the documentary master script.
+
+def scene_director_family(director_name: str) -> str:
+    """Family of a scene director id: ``movie/horror`` -> ``movie``. Bare names
+    (``default``, ``netflix_documentary``) are the documentary family."""
+    director_name = str(director_name or "").strip()
+    return director_name.partition("/")[0].lower() if "/" in director_name else "documentary"
+
+
+def resolve_master_script_director(director_name: str = "default",
+                                   master_script_director: str = None) -> str:
+    """
+    Pick the master script director (director type ``master_script``) for a
+    scene director.
+
+    ``master_script_director`` — the project's explicit choice — wins, and must
+    exist. Otherwise the scene director's family decides: the prompt that ships
+    under the scene director's own id when there is one (``movie/marvel_action``
+    for the scene director ``movie/marvel_action``), then the family's shared
+    ``default``, then the documentary family's.
 
     Args:
-        director_name: Name of the Pass-2 story director (may contain a
-            family prefix, e.g. "movie/horror")
+        director_name: Scene director id (may contain a family prefix,
+            e.g. "movie/horror")
+        master_script_director: Explicitly chosen master script director, if any
 
     Returns:
-        Director id to load for the master script pass
+        Director id of the ``master_script`` type to load (relative to that
+        type, e.g. "movie/default")
+
+    Raises:
+        ValueError: When the explicitly chosen director does not exist
     """
-    if "/" in director_name:
-        family_master = f"{director_name.split('/', 1)[0]}/_base/master_script"
+    loader = get_director_loader()
+
+    def exists(candidate: str) -> bool:
         try:
-            get_director_loader().load_prompt_raw("story", family_master)
-            return family_master
+            loader.load_prompt_raw(MASTER_SCRIPT_TYPE, candidate)
+            return True
         except (FileNotFoundError, ValueError):
-            pass
-    return "documentary/_base/master_script"
+            return False
+
+    if master_script_director:
+        master_script_director = str(master_script_director).strip()
+        if not exists(master_script_director):
+            raise ValueError(
+                f"Master script director not found: {master_script_director}. "
+                f"Available: {loader.list_directors(MASTER_SCRIPT_TYPE)}"
+            )
+        return master_script_director
+
+    director_name = str(director_name or "").strip()
+    family = scene_director_family(director_name)
+    name = director_name.partition("/")[2].replace("/", "_")
+    candidates = []
+    if name:
+        candidates.append(f"{family}/{name}")
+    candidates.append(f"{family}/default")
+    candidates.append(DEFAULT_MASTER_SCRIPT_DIRECTOR)
+    for candidate in candidates:
+        if exists(candidate):
+            return candidate
+    return DEFAULT_MASTER_SCRIPT_DIRECTOR
 
 
 def is_dialogue_story(director_name: str) -> bool:
@@ -719,14 +766,18 @@ def finalize_story_dialogue(story, provider, master_script, target_length, direc
 
 def build_story(idea, director_name="default", target_length=None, aspect_ratio="16:9"):
     """
-    Build a cinematic story from an idea using the specified director.
-    Performs a two-pass generation:
-    1. Generates a master script (story.json base)
-    2. Breaks the master script down into detailed scenes.
+    Build a cinematic story from an idea in one call: both story stages.
+
+    1. ``generate_master_script`` writes the master script
+    2. ``generate_scenes`` breaks it down into detailed scenes.
+
+    The stages can also be run separately, so the master script is saved,
+    reviewed and edited before the scenes are generated from it.
 
     Args:
         idea: The video idea/concept
-        director_name: Name of story director to use (default: "default")
+        director_name: Scene director id (default: "default"); also picks the
+            master script director (see resolve_master_script_director)
         target_length: Target video length in seconds (optional).
                       Injected via {VIDEO_LENGTH} placeholder in director prompts.
         aspect_ratio: Video aspect ratio (default: "16:9")
@@ -734,13 +785,92 @@ def build_story(idea, director_name="default", target_length=None, aspect_ratio=
     Returns:
         JSON string with story structure including scenes
     """
-    provider = get_provider()
     # Story prompts are long and structural — thinking adds latency/cost
     # without quality here, so turn it off for story-generation calls.
+    provider = get_provider()
     provider.disable_thinking()
+    master = generate_master_script(idea, director_name, target_length,
+                                    provider=provider, repair=False)
+    story = generate_scenes(idea, master["master_script"], director_name, target_length,
+                            aspect_ratio, master_data=master, provider=provider)
+    return json.dumps(story, ensure_ascii=False, indent=2)
 
-    # Pass 1: Generate Master Script (families can override via <family>/_base/master_script.md)
-    master_director = resolve_master_script_director(director_name)
+
+def _parse_master_script_response(master_json_str, idea, repair, provider):
+    """(data, script) from the master script director's response.
+
+    With ``repair`` the response must yield a script: JSON is recovered with
+    one repair pass, and a result without a usable ``master_script`` raises
+    ValueError. Without it the response is read leniently and a failure
+    degrades to using the idea as the script — the one-call build_story has
+    always worked that way.
+    """
+    if repair:
+        data = parse_story_json_with_retry(provider, master_json_str)
+        if not isinstance(data, dict):
+            raise ValueError("The master script director did not return a JSON object")
+        script = data.get("master_script")
+        if isinstance(script, (list, tuple)) and all(isinstance(p, str) for p in script):
+            # a script sent as a list of paragraphs or acts
+            script = "\n\n".join(p.strip() for p in script)
+        if not isinstance(script, str) or not script.strip():
+            raise ValueError("The master script director returned no master_script")
+        return data, script
+
+    data = None
+    try:
+        parsed = parse_llm_json(master_json_str)
+        if isinstance(parsed, dict):
+            data = parsed
+    except json.JSONDecodeError as e:
+        logger.warning(
+            f"Failed to parse master script JSON ({e}). "
+            f"Keeping scene-pass title/style. Response snippet: {str(master_json_str)[:200]!r}"
+        )
+    if data is None:
+        # The idea stands in for the script, and empty data makes the merge in
+        # generate_scenes fall through to the story's own title/style instead
+        # of overwriting them with placeholders.
+        return {}, idea
+    return data, data.get("master_script", "")
+
+
+def generate_master_script(idea, director_name="default", target_length=None,
+                           master_script_director=None, provider=None, repair=True) -> dict:
+    """
+    Story stage 1: write the master script for an idea.
+
+    The prompt is the master script director picked for the scene director
+    ``director_name`` — the project's explicit ``master_script_director`` when
+    one is given (see ``resolve_master_script_director``).
+
+    Args:
+        idea: The video idea/concept
+        director_name: Scene director id; its family picks the default prompt
+        target_length: Target video length in seconds (optional)
+        master_script_director: Explicitly chosen master script director
+        provider: LLM provider to use (a fresh one, with thinking off, when omitted)
+        repair: True for the staged flow: a response that is not JSON gets one
+            repair pass, and a run that still yields no script raises
+            ValueError. False keeps the lenient one-call behaviour
+            (see _parse_master_script_response).
+
+    Returns:
+        The director's JSON (``title``, ``style``, ``characters``, ...) as a
+        dict, with ``master_script`` (the script text) and
+        ``master_script_director``.
+
+    Raises:
+        ValueError: With ``repair``, when no master script could be read from
+            the response
+    """
+    if provider is None:
+        provider = get_provider()
+        # Story prompts are long and structural — thinking adds latency/cost
+        # without quality here, so turn it off for story-generation calls.
+        provider.disable_thinking()
+
+    master_director = resolve_master_script_director(director_name, master_script_director)
     # The dialogue language the idea names ("Dialogs in Urdu") is told to the
     # screenplay prompts explicitly - left implicit in the idea, models drift
     dialogue_language, transliterated = detect_dialogue_language(idea)
@@ -749,46 +879,74 @@ def build_story(idea, director_name="default", target_length=None, aspect_ratio=
               f"{' (Latin transliteration)' if transliterated else ''}")
     try:
         master_prompt = fill_story_placeholders(
-            load_director_prompt("story", idea, master_director), target_length,
+            load_director_prompt(MASTER_SCRIPT_TYPE, idea, master_director), target_length,
             dialogue_language, transliterated)
         if target_length:
             logger.info(f"Master script requested: {int(target_length)}s (~{int(target_length * SPEECH_WORDS_PER_SECOND)} words)")
             print(f"[INFO] Master script requested: {int(target_length)}s (~{int(target_length * SPEECH_WORDS_PER_SECOND)} words)")
     except (FileNotFoundError, ValueError):
+        if repair:
+            raise
         logger.error("Master script director (master_script.md) not found.")
         print("[WARN] Master script director not found. Generating basic story instead.")
         master_prompt = f"Write a full voice-over script for this idea: {idea}\n\nReturn JSON:\n{{\n 'title': '',\n 'style': '',\n 'master_script': ''\n}}"
 
     print(f"\n[STORY] Pass 1: Generating Master Script (director: {master_director})...")
     master_json_str = provider.ask(master_prompt, response_format="application/json")
-    
-    try:
-        master_data = parse_llm_json(master_json_str)
-        master_script = master_data.get("master_script", "")
-    except json.JSONDecodeError as e:
-        logger.warning(
-            f"Failed to parse master script JSON ({e}). "
-            f"Keeping scene-pass title/style. Response snippet: {str(master_json_str)[:200]!r}"
-        )
-        master_script = idea
-        # Empty dict so the merge below falls through to the story's own
-        # title/style instead of overwriting them with placeholders.
-        master_data = {}
+    master_data, master_script = _parse_master_script_response(
+        master_json_str, idea, repair=repair, provider=provider)
+    return {**master_data, "master_script": master_script,
+            "master_script_director": master_director}
+
+
+def generate_scenes(idea, master_script, director_name="default", target_length=None,
+                    aspect_ratio="16:9", master_data=None, provider=None) -> dict:
+    """
+    Story stage 2: break a master script into scenes.
+
+    The scene director ``director_name`` (director type ``scenes``) turns the
+    script text into the story — scenes, cast, title and style — which is then
+    checked: scene durations against the target length, stable scene ids and,
+    for movie screenplays, the dialogue checks of ``finalize_story_dialogue``.
+
+    Args:
+        idea: The original idea (its dialogue language goes into the placeholders)
+        master_script: The master script text
+        director_name: Scene director id (default: "default")
+        target_length: Target video length in seconds (optional)
+        aspect_ratio: Video aspect ratio (default: "16:9")
+        master_data: Stage-1 output; its title and style fill what the scene
+            director leaves empty
+        provider: LLM provider to use (a fresh one, with thinking off, when omitted)
+
+    Returns:
+        The story dict — scenes included, with ``master_script`` carried along
+    """
+    if provider is None:
+        provider = get_provider()
+        provider.disable_thinking()
+
+    # The scene director is authoritative; stage 1 fills the gaps
+    master_data = master_data or {}
 
     # Pass 2: Break down into scenes
     print("\n[STORY] Pass 2: Generating Scenes from Master Script...")
     scene_idea = f"IDEA: {idea}\n\nMASTER SCRIPT TO BREAK DOWN INTO SCENES:\n{master_script}"
-    
+
+    # The dialogue language the idea names goes into the scene pass's
+    # placeholders too (it is told to the master script pass as well)
+    dialogue_language, transliterated = detect_dialogue_language(idea)
+
     try:
         # Try to use director prompt
-        prompt = load_director_prompt("story", scene_idea, director_name)
+        prompt = load_director_prompt(SCENES_TYPE, scene_idea, director_name)
         if target_length and "{VIDEO_LENGTH}" in prompt:
             logger.info(f"Video length context injected into scene gen: {int(target_length)}s")
         prompt = fill_story_placeholders(prompt, target_length, dialogue_language, transliterated)
 
     except (FileNotFoundError, ValueError):
         # Fall back to legacy prompt if director not found
-        print(f"[WARN] Story director '{director_name}' not found, using legacy prompt")
+        print(f"[WARN] Scene director '{director_name}' not found, using legacy prompt")
         prompt = f"""
 Expand into cinematic narrative.
 
@@ -839,7 +997,7 @@ Return JSON:
         # dialogue language, survived Pass 2 and fits the final scene durations
         adjusted_story = finalize_story_dialogue(
             adjusted_story, provider, master_script, target_length, director_name, idea=idea)
-        story_json_str = json.dumps(adjusted_story, ensure_ascii=False, indent=2)
+        return adjusted_story
     else:
         # Format JSON with proper indentation even when no target_length
         story = parse_story_json_with_retry(provider, story_json_str)
@@ -855,9 +1013,7 @@ Return JSON:
 
         # Fresh LLM output: pin stable 1-based labels before anything joins on them
         assign_scene_ids(story)
-        story_json_str = json.dumps(story, ensure_ascii=False, indent=2)
-
-    return story_json_str
+        return story
 
 
 def build_story_then_vs_now(movie_name: str, director_name: str = "then_vs_now/then_vs_now", target_length: int = None, aspect_ratio: str = "16:9") -> str:
@@ -884,7 +1040,7 @@ def build_story_then_vs_now(movie_name: str, director_name: str = "then_vs_now/t
     if "/" not in director_name:
         final_director_path = f"then_vs_now/{director_name}"
         
-    prompt = load_director_prompt("story", movie_name, final_director_path)
+    prompt = load_director_prompt(SCENES_TYPE, movie_name, final_director_path)
     if target_length:
         prompt = prompt.replace("{VIDEO_LENGTH}", str(int(target_length)))
 
@@ -975,7 +1131,7 @@ def build_story_asmr_glass_cutting(
         final_director_path = f"asmr/{director_name}"
 
     try:
-        prompt = load_director_prompt("story", idea, final_director_path)
+        prompt = load_director_prompt(SCENES_TYPE, idea, final_director_path)
     except (FileNotFoundError, ValueError) as e:
         logger.error(f"Failed to load ASMR director: {e}")
         raise ValueError(f"ASMR glass cutting director not found: {final_director_path}")

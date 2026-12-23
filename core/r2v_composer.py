@@ -88,15 +88,22 @@ _NON_DIEGETIC_MUSIC_RE = re.compile(
 
 
 def strip_non_diegetic_music(prompt: str) -> str:
-    """Remove the non_diegetic_music: section from a MiniMax H3 video prompt.
+    """Replace the non_diegetic_music section with an explicit "N/A" marker.
 
     Used by the "No H3 Music" generation option: the model then leaves the
     clip silent so the user's own generated/uploaded music is the only score.
-    A no-op for prompts without the section (e.g. plain motion prompts).
+    The section's content is removed but the header stays as
+    ``non_diegetic_music: N/A`` — an explicit "no music" instruction beats a
+    missing section (and keeps the six-section r2v shape valid). A no-op for
+    prompts without the section (e.g. plain motion prompts).
     """
     if not prompt:
         return prompt or ""
-    return _NON_DIEGETIC_MUSIC_RE.sub("", prompt).rstrip()
+    had_section = _NON_DIEGETIC_MUSIC_RE.search(prompt) is not None
+    stripped = _NON_DIEGETIC_MUSIC_RE.sub("", prompt).rstrip()
+    if had_section:
+        stripped += "\n\nnon_diegetic_music: N/A"
+    return stripped
 
 
 def _insert_into_subject_definitions(prompt: str, lines) -> str:

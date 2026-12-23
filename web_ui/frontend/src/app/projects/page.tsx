@@ -63,11 +63,12 @@ export default function ProjectsPage() {
   // Prompt mode for r2v projects (MiniMax H3 full-reference format flavor);
   // defaults to the enhanced Singularity format
   const [r2vMode, setR2vMode] = useState<R2vMode>("singularity");
-  const [selectedStoryDirector, setSelectedStoryDirector] = useState("choose");
+  const [selectedSceneDirector, setSelectedSceneDirector] = useState("choose");
+  const [selectedMasterScriptDirector, setSelectedMasterScriptDirector] = useState("automatic");
   const [selectedShotsDirector, setSelectedShotsDirector] = useState("default");
 
-  // Filter Story Directors based on selected Project Type
-  const filteredStoryDirectors = directors?.story?.filter((director: any) => {
+  // Filter Scene Directors based on selected Project Type
+  const filteredSceneDirectors = directors?.scenes?.filter((director: any) => {
     if ((selectedProjectType as number) === ProjectType.ThenVsNow) {
       return director.category === "then_vs_now";
     } else if ((selectedProjectType as number) === ProjectType.Movie) {
@@ -78,6 +79,14 @@ export default function ProjectsPage() {
       return director.category === "documentary" || !director.category;
     }
   }) || [];
+  // Master script directors exist only for the staged types (documentary/movie);
+  // the list mirrors the scene director's family, "automatic" picks the match.
+  const filteredMasterScriptDirectors = directors?.master_script?.filter((director: any) => {
+    if ((selectedProjectType as number) === ProjectType.Movie) {
+      return director.category === "movie" || director.id.startsWith("movie/");
+    }
+    return director.category === "documentary" || !director.category;
+  }) || [];
   const [totalDuration, setTotalDuration] = useState(600);
   const [maxShotDuration, setMaxShotDuration] = useState(5);
   const [promptsFile, setPromptsFile] = useState("");
@@ -85,6 +94,10 @@ export default function ProjectsPage() {
   // Blank mode: create the project without AI story generation — the user
   // writes story/scenes/characters manually in the project editor.
   const [createBlank, setCreateBlank] = useState(false);
+  // Staged flow (documentary/movie): stage 1 writes the master script; scenes
+  // are generated on demand unless this is on. "Generate shots after story"
+  // implies it — shots need scenes.
+  const [generateScenesAutomatically, setGenerateScenesAutomatically] = useState(false);
   // Auto-shot-planning: run shot planning right after the initial story
   // completes, using the shots director / max shot duration chosen here.
   const [generateShotsAfterStory, setGenerateShotsAfterStory] = useState(false);
@@ -92,6 +105,12 @@ export default function ProjectsPage() {
   const [generatingThumbnails, setGeneratingThumbnails] = useState<
     Record<string, boolean>
   >({});
+
+  // Documentary/movie projects run the staged flow (script -> scenes -> shots);
+  // ThenVsNow, ASMR and prompts-file projects keep the single combined call.
+  const stagedType = selectedProjectType === ProjectType.Documentary ||
+    selectedProjectType === ProjectType.Movie;
+  const dialogUsesStages = stagedType && !usePromptsFile && !createBlank;
 
   const handleGenerateThumbnail = async (projectId: string) => {
     try {
@@ -117,15 +136,23 @@ export default function ProjectsPage() {
       if (!newIdea.trim()) return;
     }
 
-    if (selectedStoryDirector === "choose" && !usePromptsFile) {
-      toast.error("Please select a story director before creating the project.");
+    if (selectedSceneDirector === "choose" && !usePromptsFile) {
+      toast.error("Please select a scene director before creating the project.");
       return;
     }
+
+    // Blank projects skip generation entirely; otherwise dialogUsesStages
+    // decides between the staged flow and the single combined call.
+    const useStages = dialogUsesStages;
 
     const request: CreateProjectRequest = {
       idea: usePromptsFile ? `Prompts File: ${promptsFile}` : newIdea,
       project_type: selectedProjectType,
-      story_director: selectedStoryDirector === "choose" ? "default" : selectedStoryDirector,
+      scene_director: selectedSceneDirector === "choose" ? "default" : selectedSceneDirector,
+      master_script_director:
+        useStages && selectedMasterScriptDirector !== "automatic"
+          ? selectedMasterScriptDirector
+          : undefined,
       shots_director: selectedShotsDirector,
       total_duration: totalDuration,
       max_shot_duration: maxShotDuration,
@@ -150,12 +177,20 @@ export default function ProjectsPage() {
 
       setIsGeneratingStory(true);
 
-      let storySucceeded = false;
+      let scenesReady = false;
       try {
-        // Automatically generate the initial story ONLY if not using a prompts file
-        if (!request.prompts_file) {
-          await api.generateStory(project.project_id, request.story_director);
-          storySucceeded = true;
+        if (useStages) {
+          // Stage 1: the master script. Stage 2 (scenes) runs only when asked —
+          // "Generate shots after story" implies it, since shots need scenes.
+          await api.generateMasterScript(project.project_id);
+          if (generateScenesAutomatically || generateShotsAfterStory) {
+            await api.generateScenes(project.project_id);
+          }
+          scenesReady = true;
+        } else if (!request.prompts_file) {
+          // ThenVsNow / ASMR: single combined call
+          await api.generateStory(project.project_id, request.scene_director);
+          scenesReady = true;
         }
       } catch (storyError) {
         console.error("Failed to generate initial story:", storyError);
@@ -169,7 +204,7 @@ export default function ProjectsPage() {
       // Optionally plan shots right after the story, using the options
       // selected in this dialog (saved on the project). Skipped when the
       // story failed — shot planning needs the story.
-      if (storySucceeded && generateShotsAfterStory) {
+      if (scenesReady && generateShotsAfterStory) {
         try {
           await api.replanShots(project.project_id, {
             shots_director: request.shots_director || "default",
@@ -189,7 +224,9 @@ export default function ProjectsPage() {
       setNewIdea("");
       setPromptsFile("");
       setCreateBlank(false);
+      setGenerateScenesAutomatically(false);
       setGenerateShotsAfterStory(false);
+      setSelectedMasterScriptDirector("automatic");
       // Navigate to the new project
       window.location.href = `/projects/${project.project_id}`;
     } catch (error) {
@@ -510,7 +547,8 @@ export default function ProjectsPage() {
                       onValueChange={(val) => {
                         const typeVal = parseInt(val) as ProjectType;
                         setSelectedProjectType(typeVal);
-                        setSelectedStoryDirector("choose"); // Force selection
+                        setSelectedSceneDirector("choose"); // Force selection
+                        setSelectedMasterScriptDirector("automatic");
                         if (typeVal !== ProjectType.Documentary) {
                           setUsePromptsFile(false);
                         }
@@ -657,23 +695,42 @@ export default function ProjectsPage() {
                   {!usePromptsFile && !createBlank &&
                     (selectedProjectType === ProjectType.Documentary ||
                       selectedProjectType === ProjectType.Movie) && (
-                  <div>
-                    <div className="flex items-center space-x-2">
-                      <Switch
-                        id="generateShotsAfterStory"
-                        checked={generateShotsAfterStory}
-                        onCheckedChange={setGenerateShotsAfterStory}
-                      />
-                      <label htmlFor="generateShotsAfterStory" className="text-sm font-medium text-foreground">
-                        Generate shots after story
-                      </label>
-                    </div>
-                    {generateShotsAfterStory && (
-                      <p className="text-xs text-muted-foreground -mt-1">
-                        Plans the shots automatically once the story completes, using the
-                        Shots Director and Max Shot Duration selected here.
+                  <div className="space-y-3">
+                    <div>
+                      <div className="flex items-center space-x-2">
+                        <Switch
+                          id="generateScenesAutomatically"
+                          checked={generateScenesAutomatically}
+                          onCheckedChange={setGenerateScenesAutomatically}
+                        />
+                        <label htmlFor="generateScenesAutomatically" className="text-sm font-medium text-foreground">
+                          Generate scenes automatically
+                        </label>
+                      </div>
+                      <p className="text-xs text-muted-foreground -mt-0.5 ml-7">
+                        Off: the project opens on the master script so you can review
+                        and edit it before making scenes. "Generate shots after story"
+                        implies this.
                       </p>
-                    )}
+                    </div>
+                    <div>
+                      <div className="flex items-center space-x-2">
+                        <Switch
+                          id="generateShotsAfterStory"
+                          checked={generateShotsAfterStory}
+                          onCheckedChange={setGenerateShotsAfterStory}
+                        />
+                        <label htmlFor="generateShotsAfterStory" className="text-sm font-medium text-foreground">
+                          Generate shots after story
+                        </label>
+                      </div>
+                      {generateShotsAfterStory && (
+                        <p className="text-xs text-muted-foreground -mt-1 ml-7">
+                          Plans the shots automatically once the scenes complete, using
+                          the Shots Director and Max Shot Duration selected here.
+                        </p>
+                      )}
+                    </div>
                   </div>
                   )}
 
@@ -790,27 +847,54 @@ export default function ProjectsPage() {
 
                     <div>
                       <label className="block text-sm font-medium mb-1.5">
-                        Story Director <span className="text-red-500">*</span>
+                        Scene Director <span className="text-red-500">*</span>
                       </label>
                       <Select
-                        value={selectedStoryDirector}
-                        onValueChange={(val) => setSelectedStoryDirector(val)}
+                        value={selectedSceneDirector}
+                        onValueChange={(val) => setSelectedSceneDirector(val)}
                       >
                         <SelectTrigger className="bg-background">
-                          <SelectValue placeholder="Select Story Director" />
+                          <SelectValue placeholder="Select Scene Director" />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="choose" disabled>-- Choose an Director --</SelectItem>
-                          {!filteredStoryDirectors.length && (
+                          <SelectItem value="choose" disabled>-- Choose a Director --</SelectItem>
+                          {!filteredSceneDirectors.length && (
                             <SelectItem value="default">Default</SelectItem>
                           )}
-                          {filteredStoryDirectors.map((director: any) => (
+                          {filteredSceneDirectors.map((director: any) => (
                             <SelectItem key={director.id} value={director.id}>
                               {director.name}
                             </SelectItem>
                           ))}
                         </SelectContent>
                       </Select>
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium mb-1.5">
+                        Master Script Director
+                      </label>
+                      <Select
+                        value={selectedMasterScriptDirector}
+                        onValueChange={(val) => setSelectedMasterScriptDirector(val)}
+                        disabled={!dialogUsesStages}
+                      >
+                        <SelectTrigger className="bg-background">
+                          <SelectValue placeholder="Automatic" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="automatic">Automatic (matches the scene director)</SelectItem>
+                          {filteredMasterScriptDirectors.map((director: any) => (
+                            <SelectItem key={director.id} value={director.id}>
+                              {director.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <p className="text-xs text-muted-foreground mt-1.5">
+                        {dialogUsesStages
+                          ? "Writes the master script the scenes are built from. Automatic picks the family default."
+                          : "Only staged project types (documentary, movie) use a master script."}
+                      </p>
                     </div>
                     <div>
                       <label className="block text-sm font-medium mb-1.5">

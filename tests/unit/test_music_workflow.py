@@ -243,3 +243,79 @@ def test_project_media_asset_ref_accepts_music_dir():
 
     ref = ProjectManager._project_media_asset_ref("p1", "output/projects/p1/music/shot_001_001.mp3")
     assert ref == "p/p1/music/shot_001_001.mp3"
+
+
+def test_regenerate_scene_music_comfyui_injects_string_tag(tmp_path, monkeypatch):
+    """Regression: scene music via ComfyUI must not format the scene file tag
+    with ':03d' — scene_file_tag already returns a zero-padded string, and the
+    ':d' spec raised "Unknown format code 'd' for object of type 'str'" before
+    the workflow was ever submitted."""
+    import asyncio
+
+    import core.comfy_client
+    import web_ui.backend.services.generation_service as gs
+    from core.project_manager import ProjectManager
+
+    projects_dir = str(tmp_path / "projects")
+    pid = "proj_scene_music"
+    os.makedirs(os.path.join(projects_dir, pid), exist_ok=True)
+
+    story = {"scenes": [{
+        "scene_id": "1",
+        "location": "l",
+        "characters": "c",
+        "action": "a",
+        "emotion": "e",
+        "narration": "n",
+        "music_prompt": "calm piano",
+        "music_generated": False,
+    }]}
+    with open(os.path.join(projects_dir, pid, "story.json"), "w", encoding="utf-8") as f:
+        json.dump(story, f)
+
+    svc = object.__new__(gs.GenerationService)
+    svc.project_manager = ProjectManager(projects_dir=projects_dir)
+    svc.cancelled_scenes = {}
+    svc.cancelled_projects = set()
+    # No queue in this test — the marker helpers are no-ops
+    for name in ("_mark_queue_item_active", "_mark_queue_item_completed",
+                 "_mark_queue_item_failed", "_update_queue_item_progress"):
+        setattr(svc, name, lambda *a, **k: None)
+    monkeypatch.setattr(gs.manager, "broadcast_sync", lambda *a, **k: None)
+
+    captured = {}
+
+    def fake_submit(wf, server=None):
+        captured["wf"] = wf
+        return {"prompt_id": "test-prompt-1"}
+
+    source_mp3 = tmp_path / "comfy_out.mp3"
+    source_mp3.write_bytes(b"ID3fakemp3data")
+
+    async def fake_wait(prompt_id, progress_callback=None, timeout=1800):
+        if progress_callback:
+            progress_callback(50, 100)
+        return {"success": True, "outputs": [
+            {"type": "audio", "filename": "music_scene_001_00001_.mp3", "subfolder": "audio"}
+        ]}
+
+    monkeypatch.setattr(core.comfy_client, "submit", fake_submit)
+    monkeypatch.setattr(core.comfy_client,
+                        "async_wait_for_prompt_completion_with_progress", fake_wait)
+    monkeypatch.setattr(core.comfy_client, "get_output_file_path",
+                        lambda *a, **k: str(source_mp3))
+
+    rel_path = asyncio.run(svc.regenerate_scene_music(pid, "1", mode="comfyui", force=True))
+
+    # The SaveAudio node got a string filename_prefix built from the scene tag
+    import config
+    info = config.MUSIC_WORKFLOWS["default"]
+    out_node = captured["wf"][info["output_node_id"]]
+    assert out_node["inputs"]["filename_prefix"] == "music_scene_001"
+
+    # Music was saved, versioned and recorded on the scene
+    assert rel_path.replace("\\", "/").endswith("music/scene_001_001.mp3")
+    with open(os.path.join(projects_dir, pid, "story.json"), "r", encoding="utf-8") as f:
+        saved = json.load(f)
+    assert saved["scenes"][0]["music_generated"] is True
+    assert saved["scenes"][0]["music_path"].replace("\\", "/").endswith("music/scene_001_001.mp3")

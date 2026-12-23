@@ -259,6 +259,56 @@ async def get_project_audio(project_id: str, filename: str):
         )
 
 
+@router.get("/{project_id}/voices/{filename}", response_class=FileResponse)
+async def get_project_voice(project_id: str, filename: str):
+    """Serve a character voice reference clip"""
+    try:
+        project_dir = project_service.get_project_dir(project_id)
+        voices_dir = os.path.join(project_dir, "voices")
+        audio_path = os.path.join(voices_dir, filename)
+
+        if not os.path.exists(audio_path) or not os.path.isfile(audio_path):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Voice {filename} not found for project {project_id}"
+            )
+
+        return FileResponse(audio_path)
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error serving voice {filename} for project {project_id}: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to serve voice: {str(e)}"
+        )
+
+
+@router.get("/{project_id}/dialogue/{filename}", response_class=FileResponse)
+async def get_project_dialogue(project_id: str, filename: str):
+    """Serve a scene dialogue audio file"""
+    try:
+        project_dir = project_service.get_project_dir(project_id)
+        dialogue_dir = os.path.join(project_dir, "dialogue")
+        audio_path = os.path.join(dialogue_dir, filename)
+
+        if not os.path.exists(audio_path) or not os.path.isfile(audio_path):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Dialogue audio {filename} not found for project {project_id}"
+            )
+
+        return FileResponse(audio_path)
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error serving dialogue audio {filename} for project {project_id}: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to serve dialogue audio: {str(e)}"
+        )
+
+
 @router.get("/{project_id}/editor/{filename}", response_class=FileResponse)
 async def get_project_editor_file(project_id: str, filename: str):
     """Serve editor-related files (timeline JSONs, etc.)"""

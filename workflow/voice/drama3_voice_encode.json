@@ -1,0 +1,103 @@
+{
+  "2": {
+    "inputs": {
+      "model_name": "drama3_int8experts_bf16.safetensors",
+      "experts": "in RAM",
+      "expert_cache_gb": 0,
+      "second_gpu": "none",
+      "split_layer": 0,
+      "pin_experts": true
+    },
+    "class_type": "Drama3Loader",
+    "_meta": {
+      "title": "Load Drama 3",
+      "aux_id": "PedroMarinhoDev/ComfyUI-Drama3"
+    }
+  },
+  "3": {
+    "inputs": {
+      "codec_name": "drama3_codec.safetensors"
+    },
+    "class_type": "Drama3CodecLoader",
+    "_meta": {
+      "title": "Load Drama 3 Codec",
+      "aux_id": "PedroMarinhoDev/ComfyUI-Drama3"
+    }
+  },
+  "4": {
+    "inputs": {
+      "audio": "",
+      "trim": true,
+      "length": "20 s"
+    },
+    "class_type": "Drama3LoadReferenceAudio",
+    "_meta": {
+      "title": "Load Reference Audio [ref_audio_in]",
+      "aux_id": "PedroMarinhoDev/ComfyUI-Drama3"
+    }
+  },
+  "5": {
+    "inputs": {
+      "model_name": "qwen3_asr_1.7b_bf16.safetensors"
+    },
+    "class_type": "Qwen3ASRLoader",
+    "_meta": {
+      "title": "Load Qwen3-ASR",
+      "aux_id": "PedroMarinhoDev/ComfyUI-Drama3"
+    }
+  },
+  "6": {
+    "inputs": {
+      "model": [
+        "5",
+        0
+      ],
+      "audio": [
+        "4",
+        0
+      ],
+      "language": "auto",
+      "context": ""
+    },
+    "class_type": "Qwen3ASRTranscribe",
+    "_meta": {
+      "title": "Qwen3-ASR Transcribe",
+      "aux_id": "PedroMarinhoDev/ComfyUI-Drama3"
+    }
+  },
+  "7": {
+    "inputs": {
+      "codec": [
+        "3",
+        0
+      ],
+      "audio": [
+        "4",
+        0
+      ],
+      "transcript": [
+        "6",
+        0
+      ]
+    },
+    "class_type": "Drama3EncodeVoice",
+    "_meta": {
+      "title": "Drama 3 Encode Voice",
+      "aux_id": "PedroMarinhoDev/ComfyUI-Drama3"
+    }
+  },
+  "8": {
+    "inputs": {
+      "voice": [
+        "7",
+        0
+      ],
+      "name": "voice"
+    },
+    "class_type": "Drama3SaveVoice",
+    "_meta": {
+      "title": "Drama 3 Save Voice [voice_save]",
+      "aux_id": "PedroMarinhoDev/ComfyUI-Drama3"
+    }
+  }
+}

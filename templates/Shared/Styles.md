@@ -1,7 +1,7 @@
 {Style:
 Studio Ghibli:Studio Ghibli Style, hand-painted anime background art, soft watercolor palette, whimsical detailed landscapes|Anime:modern theatrical anime style, crisp clean line art, cel-shaded characters, richly detailed painted backgrounds, dramatic expressive lighting
 |
-Cinematic Anime Illustration:cinematic anime illustration, dramatic film-style lighting and composition, detailed line art with cel shading, painterly rendering, rich cinematic color grading|Cinematic Documentary:ultra cinematic documentary with dramatic reenactments
+Cinematic Anime Illustration:cinematic anime illustration, dramatic film-style lighting and composition, detailed line art with cel shading, painterly rendering, rich cinematic color grading|Cinematic Documentary:ultra cinematic documentary with dramatic reenactments|Cinematic Movie Style:cinematic live-action movie still, anamorphic widescreen composition, shallow depth of field, dramatic motivated lighting with practical sources, subtle 35mm film grain, rich cinematic color grading, photorealistic detail
 |
 Pixar 3D Animation:Pixar 3d animation style, polished 3D render, vibrant colors, soft global illumination
 |

@@ -855,6 +855,8 @@ def service(queue_service, tmp_path, monkeypatch):
     svc.active_scenes = {}
     svc.active_queue_items = {}
     svc._scene_comfyui_prompts = {}
+    svc._engine_semaphores = {}
+    svc._engine_semaphore_limits = {}
     svc._queue_processor_running = False
     svc._loop_wake_up = None
     svc.project_manager = MagicMock()

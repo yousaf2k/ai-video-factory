@@ -44,7 +44,7 @@ Enter it in the **idea** field of the new-project dialog in the web UI.
 **Input:** Idea
 **Output:** Structured story with character descriptions, setting, and narrative arc
 **Module:** `core/story_engine.py`
-**Director:** a story template from `directors/story/` (e.g. `documentary/default.md`), selected in the new-project dialog
+**Director:** a scene template from `directors/scenes/` (e.g. `documentary/default.md`), selected in the new-project dialog; stage 1 uses a master script director from `directors/master_script/`
 
 The story is expanded into a full narrative including:
 
@@ -236,7 +236,7 @@ Regenerate from the project page in the web UI:
 
 ### Custom Directors
 
-Create custom prompt templates in `directors/` — e.g. save a custom story prompt as `directors/story/cinematic.md`. The director is auto-discovered and appears on the **Directors page**, where you can select it for new projects.
+Create custom prompt templates in `directors/` — e.g. save a custom scene prompt as `directors/scenes/cinematic.md`. The director is auto-discovered and appears on the **Directors page**, where you can select it for new projects.
 
 ### Custom Workflows
 

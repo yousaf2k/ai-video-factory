@@ -9,6 +9,7 @@ import type {
   UpdateProjectRequest,
   Story,
   UpdateStoryRequest,
+  MasterScriptResponse,
   Shot,
   UpdateShotRequest,
   UpdateShotSettingsRequest,
@@ -179,6 +180,33 @@ class ApiClient {
 
   async generateStory(projectId: string, director: string = 'default'): Promise<Story> {
     const response = await this.client.post<Story>(`/api/projects/${projectId}/story/generate`, {
+      director,
+    });
+    return response.data;
+  }
+
+  // Story stages: master script (stage 1) -> scenes (stage 2)
+  async getMasterScript(projectId: string): Promise<MasterScriptResponse> {
+    const response = await this.client.get<MasterScriptResponse>(`/api/projects/${projectId}/script`);
+    return response.data;
+  }
+
+  async generateMasterScript(projectId: string, director?: string): Promise<Project> {
+    const response = await this.client.post<Project>(`/api/projects/${projectId}/script/generate`, {
+      director,
+    });
+    return response.data;
+  }
+
+  async updateMasterScript(projectId: string, masterScript: string): Promise<Project> {
+    const response = await this.client.put<Project>(`/api/projects/${projectId}/script`, {
+      master_script: masterScript,
+    });
+    return response.data;
+  }
+
+  async generateScenes(projectId: string, director?: string): Promise<Story> {
+    const response = await this.client.post<Story>(`/api/projects/${projectId}/scenes/generate`, {
       director,
     });
     return response.data;
@@ -382,7 +410,9 @@ class ApiClient {
     geminiModel?: string,
     geminiThinking?: string,
     noMusic?: boolean,
-    seed?: number
+    noDialog?: boolean,
+    seed?: number,
+    voiceRefMode?: string
   ): Promise<void> {
     await this.client.post(`/api/projects/${projectId}/shots/${shotIdOrIndex}/generate-video`, {
       force,
@@ -392,6 +422,7 @@ class ApiClient {
       append_image_prompt: appendImagePrompt,
       generate_soundfx: generateSoundFX || false,
       no_music: noMusic || false,
+      no_dialog: noDialog || false,
       draft_low_res_video: draftLowResVideo || false,
       prompt_override: promptOverride || undefined,
       resolution: resolution || undefined,
@@ -401,6 +432,7 @@ class ApiClient {
       soundfx_workflow: soundfxWorkflow || undefined,
       soundfx_prompt: soundfxPrompt || undefined,
       seed,
+      voice_ref_mode: voiceRefMode || undefined,
     });
   }
 
@@ -615,6 +647,90 @@ class ApiClient {
     });
   }
 
+  // Dialogue audio API — same scene_id label convention as narration
+  async generateSceneDialogue(
+    projectId: string,
+    sceneId: number | string,
+    request: {
+      tts_method?: string, tts_workflow?: string,
+      voices?: Record<string, string>,
+      output_mode?: string, speakers_mode?: string,
+      voice_guidance?: number, seed?: number
+    }
+  ): Promise<void> {
+    await this.client.post(`/api/projects/${projectId}/story/scenes/${sceneId}/generate-dialogue`, request);
+  }
+
+  async cancelSceneDialogue(projectId: string, sceneId: number | string): Promise<void> {
+    await this.client.post(`/api/projects/${projectId}/story/scenes/${sceneId}/cancel-dialogue`);
+  }
+
+  async deleteSceneDialogue(projectId: string, sceneId: number | string): Promise<{ deleted: string[] }> {
+    const response = await this.client.delete(`/api/projects/${projectId}/story/scenes/${sceneId}/dialogue`);
+    return response.data;
+  }
+
+  async batchGenerateDialogue(
+    projectId: string,
+    sceneIds: (number | string)[],
+    config?: {
+      tts_method?: string, tts_workflow?: string,
+      voices?: Record<string, string>,
+      output_mode?: string, speakers_mode?: string,
+      voice_guidance?: number, seed?: number
+    }
+  ): Promise<void> {
+    await this.client.post(`/api/projects/${projectId}/story/batch-generate-dialogue`, {
+      scene_indices: sceneIds,
+      ...config
+    });
+  }
+
+  async selectSceneDialogue(
+    projectId: string,
+    sceneId: number | string,
+    dialoguePath: string
+  ): Promise<void> {
+    await this.client.post(`/api/projects/${projectId}/story/scenes/${sceneId}/select-dialogue`, {
+      dialogue_path: dialoguePath
+    });
+  }
+
+  // Character voice references (generate test voice / upload clip / encode as Drama3 voice)
+  async generateCharacterVoice(
+    projectId: string,
+    characterIndex: number,
+    request: { sample_text?: string, seed?: number }
+  ): Promise<void> {
+    await this.client.post(`/api/projects/${projectId}/story/characters/${characterIndex}/generate-voice`, request);
+  }
+
+  async uploadCharacterVoice(
+    projectId: string,
+    characterIndex: number,
+    file: File,
+    encode = false
+  ): Promise<{ status: string; voice_path: string; encoding: boolean }> {
+    const formData = new FormData();
+    formData.append('file', file);
+    const response = await this.client.post<{ status: string; voice_path: string; encoding: boolean }>(
+      `/api/projects/${projectId}/story/characters/${characterIndex}/upload-voice`,
+      formData,
+      { params: { encode }, headers: { 'Content-Type': 'multipart/form-data' } }
+    );
+    return response.data;
+  }
+
+  async deleteCharacterVoice(projectId: string, characterIndex: number): Promise<{ deleted: string[] }> {
+    const response = await this.client.delete(`/api/projects/${projectId}/story/characters/${characterIndex}/voice`);
+    return response.data;
+  }
+
+  async ensureNarrator(projectId: string): Promise<{ added: boolean }> {
+    const response = await this.client.post(`/api/projects/${projectId}/story/ensure-narrator`);
+    return response.data;
+  }
+
   async getBackgroundStyles(): Promise<Array<{ name: string; style: string }>> {
     const response = await this.client.get<{ background_styles?: Array<{ name: string; style: string }> }>(
       '/api/config/styles'
@@ -677,6 +793,7 @@ class ApiClient {
       append_image_prompt?: string;
       generate_soundfx?: boolean;
       no_music?: boolean;
+      no_dialog?: boolean;
       draft_low_res_video?: boolean;
       departure_prompt_override?: string;
       then_prompt_override?: string;

@@ -29,6 +29,7 @@ from core.dialogue import (
     scene_dialogue,
     scripted_lines,
     speech_matches,
+    strip_speech_tags,
     unplaced_dialogue,
 )
 from core.r2v_composer import R2V_PROMPT_CHAR_LIMIT, _voice_texts_for_shot, compose_video_prompt
@@ -1009,3 +1010,154 @@ class TestRebalanceSpeechDurations:
         assert shots[0]["duration"] == 6.1
         assert shots[1]["duration"] == 9.9
         assert sum(s["duration"] for s in shots) == 16.0
+
+
+class TestStripSpeechTags:
+    """The "No Dialog" video option: <d> blocks and their delivery cues go."""
+
+    def test_removes_blocks_and_keeps_surrounding_prose(self):
+        prompt = ("He sprints across the rooftop edge.\n\n"
+                  "<d>[Urdu] Main tujhe chhodunga nahin!</d>\n\n"
+                  "Wind catches his coat.")
+        out = strip_speech_tags(prompt)
+        assert out == "He sprints across the rooftop edge.\n\nWind catches his coat."
+
+    def test_drops_delivery_cue_line_introducing_a_block(self):
+        prompt = ("He sprints across the rooftop edge.\n\n"
+                  "He says in an off-screen voiceover while his lips remain "
+                  "completely closed:\n"
+                  "<d>[Urdu] Main tujhe chhodunga nahin!</d>\n\n"
+                  "Wind catches his coat.")
+        out = strip_speech_tags(prompt)
+        assert "lips remain completely closed" not in out
+        assert "<d>" not in out
+        assert out == "He sprints across the rooftop edge.\n\nWind catches his coat."
+
+    def test_drops_cue_on_the_same_line_as_the_block(self):
+        assert strip_speech_tags("He whispers, terrified: <d>Get back!</d>") == ""
+
+    def test_keeps_prose_that_only_contained_a_block(self):
+        assert strip_speech_tags("He leaned in as <d>line</d> passed.") == \
+            "He leaned in as passed."
+
+    def test_keeps_section_labels_not_adjacent_to_blocks(self):
+        prompt = "Camera: slow push-in.\n\nAudio: wind, footsteps.\n\nHe says, panicked:\n<d>Run!</d>"
+        assert strip_speech_tags(prompt) == "Camera: slow push-in.\n\nAudio: wind, footsteps."
+
+    def test_blank_line_between_cue_and_block_still_counts_as_adjacent(self):
+        assert strip_speech_tags("He declares:\n\n<d>I am here.</d>") == ""
+
+    def test_no_dialogue_prompt_passes_through_untouched(self):
+        prompt = "Camera: static.\n\nAudio: rain."
+        assert strip_speech_tags(prompt) == prompt
+
+    def test_empty_input(self):
+        assert strip_speech_tags("") == ""
+        assert strip_speech_tags(None) == ""
+
+    def test_composed_prompt_line_with_trailing_cue_keeps_its_prose(self):
+        """Regression: the composed r2v prompt keeps the whole description on
+        one line that ends with the cue colon right before the <d> block.
+        Only the cue tail must go — not the description (which used to be
+        dropped wholesale, leaving just the soundscape section)."""
+        prompt = (
+            "integrated_multimodal_description: [Shot 1] Live-action, cinematic. "
+            "A dark kitchen at night. The Narrator (S1), an off-screen adult male "
+            "voice, is not visible in frame; voice: Deep, smooth suspenseful male "
+            "voice, with a hint of intrigue. "
+            "He says in an off-screen voiceover while his lips remain completely "
+            "closed: <d>[English] It begins with a single, perfect banana.</d>\n"
+            "\n"
+            "overall_soundscape: Quiet dark kitchen room tone, low refrigerator hum.\n"
+            "\n"
+            "non_diegetic_music: Low sustained synth drone."
+        )
+        out = strip_speech_tags(prompt)
+        assert "integrated_multimodal_description: [Shot 1] Live-action" in out
+        assert "A dark kitchen at night." in out
+        assert "overall_soundscape:" in out
+        assert "non_diegetic_music:" in out
+        assert "lips remain completely closed" not in out
+        assert "<d>" not in out
+
+    def test_speaker_and_voice_definition_sentences_are_dropped(self):
+        """Regression: even with the <d> blocks gone, a surviving speaker/
+        voice definition ("The Narrator (S1), an off-screen adult male voice
+        ...; voice: Deep, smooth...") still tells H3 a voice exists and it
+        vocalizes a random murmur — so those sentences must go too."""
+        prompt = (
+            "integrated_multimodal_description: [Shot 1] Live-action, cinematic. "
+            "The camera dollies forward on a banana. "
+            "The Narrator (S1), an off-screen adult male voice with a neutral "
+            "accent, is not visible in frame; voice: Deep, smooth, suspenseful "
+            "male voice, measured pace, with a hint of intrigue.\n"
+            "\n"
+            "overall_soundscape: Quiet dark kitchen room tone, low refrigerator hum."
+        )
+        out = strip_speech_tags(prompt)
+        assert "The camera dollies forward on a banana." in out
+        assert "overall_soundscape:" in out
+        assert "Narrator" not in out
+        assert "(S1)" not in out
+        assert "off-screen" not in out
+        assert "voice:" not in out
+        assert "hint of intrigue" not in out
+
+    def test_voiceover_cue_fragment_and_bound_voice_line_are_dropped(self):
+        prompt = (
+            "He says in an off-screen voiceover: while his lips remain "
+            "completely closed. The camera pushes in.\n"
+            "\n"
+            "subject_definitions:\n"
+            "The voice of Chi She: deep and raspy."
+        )
+        out = strip_speech_tags(prompt)
+        assert "The camera pushes in." in out
+        assert "voiceover" not in out
+        assert "lips remain" not in out
+        assert "The voice of Chi She" not in out
+        assert "raspy" not in out
+
+
+    def test_speaker_id_tags_are_stripped_but_prose_survives(self):
+        """Regression: a sentence that merely mentions the Narrator must keep
+        its scene content (camera moves etc.) — only the (S1)-style tag goes.
+        Dropping whole sentences over the tag used to erase most of the
+        prompt (shot 16: the camera move and set description were lost)."""
+        prompt = (
+            "Medium shot in the dimly lit dark kitchen: the camera dollies "
+            "backward at slow speed, pulling away from the Narrator (S1) — a "
+            "lean, upright man in a black tailored suit — as he lowers the glass.\n"
+            "\n"
+            "overall_soundscape: Quiet kitchen room tone, fabric rustle."
+        )
+        out = strip_speech_tags(prompt)
+        assert "the camera dollies backward at slow speed" in out
+        assert "a lean, upright man in a black tailored suit" in out
+        assert "as he lowers the glass" in out
+        assert "(S1)" not in out
+        assert "overall_soundscape:" in out
+
+    def test_bare_voice_word_is_removed_from_surviving_prose(self):
+        prompt = (
+            "The camera pushes in on the Narrator (S1) — deep, smooth, "
+            "suspenseful male voice, measured pace.\n"
+            "\n"
+            "overall_soundscape: Quiet kitchen room tone."
+        )
+        out = strip_speech_tags(prompt)
+        assert "The camera pushes in on the Narrator" in out
+        assert "measured pace" in out
+        assert "voice" not in out.lower()
+
+    def test_voice_timbre_is_protected_from_the_bare_voice_strip(self):
+        """The <Audio> r2v reference lines say 'voice-timbre' — the bare-word
+        strip must not corrupt them."""
+        prompt = (
+            "subject_definitions:\n"
+            "<Audio 1> is the voice-timbre reference for the Narrator (S1)."
+        )
+        out = strip_speech_tags(prompt)
+        assert "voice-timbre reference for the Narrator" in out
+        assert "(S1)" not in out
+

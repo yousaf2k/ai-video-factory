@@ -491,7 +491,7 @@ Camera follows their movement with smooth tracking shot
 
 ## File Modified
 
-**File:** `directors/story/then_vs_now.md`
+**File:** `directors/scenes/then_vs_now.md`
 
 **Changes:**
 - Lines 58-59: Updated meeting_prompt and departure_prompt with new animation specifications

@@ -1,19 +1,20 @@
 """
 Director Loader - Load and manage system prompts for LLM directors.
 
+One director type per pipeline stage (master script -> scenes -> shots).
+
 Director folder structure:
 directors/
-├── story/
-│   ├── default.md
-│   ├── documentary/         # category with wrapper directors
-│   │   ├── _base/           # component files (not selectable directors)
-│   │   ├── _contexts/
-│   │   └── _styles/
+├── master_script/       # stage 1: write the master script from the idea
+│   ├── documentary/     # one family per scene-director family (default.md = the family's shared prompt)
+│   └── movie/
+├── scenes/              # stage 2: break the master script into scenes (called `story` before the rename)
+│   ├── documentary/     # default, netflix/youtube documentary, historical, _base/_contexts/_styles
 │   ├── movie/
 │   ├── asmr/
 │   ├── then_vs_now/
 │   └── system/
-└── shots/
+└── shots/               # stage 3: plan shots from the scenes
     ├── default.md
     ├── base/                # type-level base dir (component files)
     ├── cameras/
@@ -35,11 +36,35 @@ import config
 logger = setup_director_logger(__name__)
 
 
-# Director types
+# Director types, in pipeline order
 DIRECTOR_TYPES = {
-    'story': 'Story generation director',
-    'shots': 'Shots prompt engineering director',
+    'master_script': 'Master script director (writes the master script from the idea)',
+    'scenes': 'Scene director (breaks the master script into scenes)',
+    'shots': 'Shots director (plans shots from the scenes)',
 }
+
+# Old spellings of the director types. `story` was renamed to `scenes` when
+# the master script became its own type; it is still accepted everywhere a
+# director type comes in (stored ids, API paths, agent tool calls).
+_DIRECTOR_TYPE_ALIASES = {
+    'story': 'scenes',
+    'scene': 'scenes',
+    'script': 'master_script',
+}
+
+
+def normalize_director_type(director_type: str) -> str:
+    """Canonical director type: 'master_script', 'scenes' or 'shots'.
+
+    Raises ValueError for anything that is neither a type nor an old spelling.
+    """
+    key = _DIRECTOR_TYPE_ALIASES.get(str(director_type or '').strip().lower(),
+                                     str(director_type or '').strip().lower())
+    if key not in DIRECTOR_TYPES:
+        raise ValueError(
+            f"Unknown director type: {director_type}. Must be one of: {list(DIRECTOR_TYPES.keys())}"
+        )
+    return key
 
 # Include spellings that pull in the I2VA shots base director. When a project
 # plans with a reference-based prompt format (r2v/t2v), these includes are
@@ -90,8 +115,7 @@ class DirectorLoader:
         Returns:
             List of director names (without .md extension)
         """
-        if director_type not in DIRECTOR_TYPES:
-            raise ValueError(f"Unknown director type: {director_type}. Must be one of: {list(DIRECTOR_TYPES.keys())}")
+        director_type = normalize_director_type(director_type)
 
         director_dir = self.directors_dir / director_type
         if not director_dir.exists():
@@ -265,8 +289,7 @@ class DirectorLoader:
             FileNotFoundError: If the director file doesn't exist
             ValueError: If the director_type is invalid
         """
-        if director_type not in DIRECTOR_TYPES:
-            raise ValueError(f"Unknown director type: {director_type}. Must be one of: {list(DIRECTOR_TYPES.keys())}")
+        director_type = normalize_director_type(director_type)
 
         # Support composite director names (comma-separated)
         if "," in director_name:
@@ -467,8 +490,7 @@ class DirectorLoader:
 
     def _resolve_director_file(self, director_type: str, director_name: str) -> Path:
         """Resolve an director id to a file path, ensuring it stays inside the directors dir."""
-        if director_type not in DIRECTOR_TYPES:
-            raise ValueError(f"Unknown director type: {director_type}. Must be one of: {list(DIRECTOR_TYPES.keys())}")
+        director_type = normalize_director_type(director_type)
 
         if not director_name or director_name.strip() in ("", ".", ".."):
             raise ValueError("Invalid director name")
@@ -537,8 +559,7 @@ class DirectorLoader:
             ValueError: If the type or any name segment is invalid
             FileExistsError: If the director file already exists
         """
-        if director_type not in DIRECTOR_TYPES:
-            raise ValueError(f"Unknown director type: {director_type}. Must be one of: {list(DIRECTOR_TYPES.keys())}")
+        director_type = normalize_director_type(director_type)
 
         name = (director_name or "").strip().replace("\\", "/").strip("/")
         segments = [s.strip() for s in name.split("/") if s.strip()]
@@ -595,9 +616,10 @@ class DirectorLoader:
         Returns:
             Dict with 'type', 'description', and 'available_directors'
         """
+        director_type = normalize_director_type(director_type)
         return {
             'type': director_type,
-            'description': DIRECTOR_TYPES.get(director_type, ''),
+            'description': DIRECTOR_TYPES[director_type],
             'available_directors': self.list_directors(director_type)
         }
 

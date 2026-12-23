@@ -1,6 +1,7 @@
 """
-"No H3 Music" option: strip_non_diegetic_music removes the trailing
-non_diegetic_music section from MiniMax H3 video prompts.
+"No H3 Music" option: strip_non_diegetic_music removes the non_diegetic_music
+section's content from MiniMax H3 video prompts and leaves an explicit
+"non_diegetic_music: N/A" marker in its place.
 """
 from core.r2v_composer import strip_non_diegetic_music
 
@@ -16,11 +17,11 @@ def test_strips_trailing_section_i2v_format():
         "Slow melancholic piano with ambient pads, 70 BPM, builds to warm strings."
     )
     cleaned = strip_non_diegetic_music(prompt)
-    assert "non_diegetic_music" not in cleaned
     assert "melancholic piano" not in cleaned
     assert "overall_soundscape:" in cleaned
     assert "distant thunder" in cleaned
-    assert cleaned.rstrip() == cleaned
+    # The section header stays as an explicit no-music instruction
+    assert cleaned.endswith("non_diegetic_music: N/A")
 
 
 def test_strips_section_with_same_line_content():
@@ -33,6 +34,7 @@ def test_strips_section_with_same_line_content():
     cleaned = strip_non_diegetic_music(prompt)
     assert "orchestral" not in cleaned
     assert "rain on asphalt" in cleaned
+    assert cleaned.rstrip().endswith("non_diegetic_music: N/A")
 
 
 def test_keeps_sections_after_music_header():
@@ -46,10 +48,10 @@ def test_keeps_sections_after_music_header():
         "Keep me."
     )
     cleaned = strip_non_diegetic_music(prompt)
-    assert "non_diegetic_music" not in cleaned
     assert "Dark drones" not in cleaned
     assert "custom_section:" in cleaned
     assert "Keep me." in cleaned
+    assert "non_diegetic_music: N/A" in cleaned
 
 
 def test_noop_when_section_absent():
@@ -97,5 +99,6 @@ def test_compile_workflow_receives_stripped_prompt():
                                 workflow_config=wf_info)
 
     all_text = json.dumps(compiled)
-    assert 'non_diegetic_music' not in all_text
+    assert 'Warm piano' not in all_text
+    assert 'non_diegetic_music: N/A' in all_text
     assert '[Shot 1] The scene unfolds in the courtyard.' in all_text
