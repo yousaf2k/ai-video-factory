@@ -38,6 +38,7 @@ Skills can also be created from the Web UI: **Agent → Settings → Skills → 
 | Skill | Use when |
 |---|---|
 | `fix-shot-prompt` | A generated shot shows the wrong action/character and the prompt needs a surgical fix + regeneration |
+| `review-shots` | The user wants all or some shots reviewed, a report of the problems, and the approved ones fixed and re-rendered |
 | `new-project-wizard` | The user wants a brand-new project set up end to end |
 | `empty-project-builder` | The user wants a project built by hand (no LLM story) — blank project, characters/props/scenes/shots added directly, duration-budgeted, with per-mode references and MiniMax H3 prompts |
 | `project-health-check` | The user wants a full audit of a project (missing media, failed steps, queue state) |

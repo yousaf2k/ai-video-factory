@@ -28,6 +28,7 @@ else:
 from core.project_manager import ProjectManager
 from core.image_generator import generate_images_for_shots
 from core.shot_planner import plan_shots, effective_shots_director
+from web_ui.backend.services.llm_progress import run_with_progress
 from core.logger_config import get_logger
 from core.scene_ids import scene_file_tag
 from core import comfyui_servers
@@ -478,6 +479,18 @@ class GenerationService:
                 # Evaluate items checking dependencies and engine slots
                 items_to_process = []
                 project_shots_cache = {}
+                # Clips still to come, for shots that start on one's last frame
+                pending_videos = {
+                    (i.project_id, i.shot_index)
+                    for i in queued_items + queue_service.get_queue(status=QueueItemStatus.ACTIVE)
+                    if i.generation_type == GenerationType.VIDEO}
+                # Stills still to come: a clip queued after one must start on
+                # the new still, not on the one it replaces
+                pending_images = {}
+                for i in queued_items + queue_service.get_queue(status=QueueItemStatus.ACTIVE):
+                    if i.generation_type in (GenerationType.IMAGE, GenerationType.NOW_IMAGE,
+                                             GenerationType.THEN_IMAGE):
+                        pending_images.setdefault((i.project_id, i.shot_index), []).append(i.priority)
                 from web_ui.backend.models.queue import PriorityUpdateRequest
 
                 # ComfyUI items are routed per server (asset type, health, free
@@ -509,6 +522,10 @@ class GenerationService:
                                         if self._get_project_video_generation_type(item.project_id) not in ('r2v', 't2v'):
                                             is_ready = False
                                             skip_reason = "Base image not generated"
+                                    if is_ready and self._waits_for_previous_clip(
+                                            item, shot, shots, pending_videos):
+                                        is_ready = False
+                                        skip_reason = "Continues the previous shot, which is not rendered yet"
                                 elif item.generation_type in [GenerationType.MEETING_VIDEO, GenerationType.DEPARTURE_VIDEO]:
                                     if not (shot.get('now_image_generated', False) and shot.get('then_image_generated', False)):
                                         is_ready = False
@@ -520,6 +537,12 @@ class GenerationService:
                                     if not is_actor_face and not shot.get('now_image_generated', False):
                                         is_ready = False
                                         skip_reason = "NOW image not generated"
+
+                            if (is_ready and item.generation_type != GenerationType.THEN_IMAGE
+                                    and any(p < item.priority for p in pending_images.get(
+                                        (item.project_id, item.shot_index), ()))):
+                                is_ready = False
+                                skip_reason = "A new image for this shot is still being generated"
 
                     except Exception as meta_err:
                         logger.error(f"Failed to load metadata for project {item.project_id} while processing item {item.item_id}: {meta_err}")
@@ -4854,7 +4877,7 @@ class GenerationService:
 
                 logger.info(f"Re-planning only scene {scene_id} for project {project_id}")
                 scene_shots = await asyncio.to_thread(
-                    plan_shots,
+                    run_with_progress, project_id, 'shots', ['Shots'], plan_shots,
                     story_json,
                     max_shots=max_shots,
                     shots_director=shots_director,
@@ -4889,7 +4912,7 @@ class GenerationService:
                 logger.info(f"Detected Movie project for {project_id}, using standard shot planner")
                 # Run standard planner in thread pool to avoid blocking
                 shots = await asyncio.to_thread(
-                    plan_shots,
+                    run_with_progress, project_id, 'shots', ['Shots'], plan_shots,
                     story_json,
                     max_shots=max_shots,
                     shots_director=shots_director,
@@ -4900,7 +4923,7 @@ class GenerationService:
             else:
                 # Run standard planner in thread pool to avoid blocking
                 shots = await asyncio.to_thread(
-                    plan_shots,
+                    run_with_progress, project_id, 'shots', ['Shots'], plan_shots,
                     story_json,
                     max_shots=max_shots,
                     shots_director=shots_director,
@@ -5263,6 +5286,46 @@ class GenerationService:
 
         return result_path
 
+    def _continuity_frame(self, project_id: str, shot: Dict[str, Any]) -> Optional[str]:
+        """Last frame of the clip this shot carries on, or None for a cut (or
+        when the previous clip is not rendered yet)."""
+        if not getattr(config, 'SHOT_CONTINUITY', True):
+            return None
+        from core.shot_continuity import extract_last_frame, previous_shot
+        previous = previous_shot(shot, self.project_manager.get_shots(project_id) or [])
+        if previous is None:
+            return None
+        video = config.resolve_path(previous['video_path']) if previous.get('video_path') else ''
+        if not video or not os.path.isfile(video):
+            logger.warning(f"[CONTINUITY] Shot {shot.get('index')} continues shot {previous.get('index')}, "
+                           f"which has no rendered video; starting it without that frame")
+            return None
+        images_dir = self.project_manager.get_images_dir(project_id)
+        # A fresh name per render: ComfyUI caches inputs by file name
+        frame = os.path.join(images_dir, 'continuity',
+                             f"{shot.get('id') or shot.get('index')}_{uuid.uuid4().hex[:8]}.png")
+        frame = extract_last_frame(video, frame)
+        if frame:
+            logger.info(f"[CONTINUITY] Shot {shot.get('index')} starts on the last frame of "
+                        f"shot {previous.get('index')}")
+        return frame
+
+    def _waits_for_previous_clip(self, item: QueueItem, shot: Dict[str, Any], shots,
+                                 pending_videos) -> bool:
+        """True while the clip this shot carries on is still queued or rendering."""
+        if not getattr(config, 'SHOT_CONTINUITY', True):
+            return False
+        from core.shot_continuity import previous_shot
+        vgt = self._get_project_video_generation_type(item.project_id)
+        if vgt not in ('i2v', 'r2v'):
+            return False
+        previous = previous_shot(shot, shots)
+        if previous is None:
+            return False
+        if vgt == 'i2v' and not previous.get('image_generated'):
+            return False    # that clip cannot start either; do not wait on it
+        return (item.project_id, previous.get('index')) in pending_videos
+
     def _resolve_shot_voice_refs(self, project_id: str, shot: Dict[str, Any],
                                  story: Optional[Dict[str, Any]],
                                  mode: str):
@@ -5382,6 +5445,11 @@ class GenerationService:
         reference_images = None
         reference_audios = None
         _vgt = (project_meta.get('video_generation_type') or 'i2v').lower()
+        continuity_frame = None
+        if _vgt in ('i2v', 'r2v'):
+            continuity_frame = await asyncio.to_thread(self._continuity_frame, project_id, shot)
+        if continuity_frame and _vgt == 'i2v':
+            shot['image_path'] = continuity_frame
         if _vgt in ('r2v', 't2v'):
             if mode != 'comfyui':
                 raise RuntimeError(
@@ -5404,6 +5472,18 @@ class GenerationService:
                 logger.warning(f"[COMPOSER] Shot {shot_index}: {'; '.join(composer_problems)}")
             if composed:
                 shot['video_prompt'] = composed
+
+            # The previous clip's last frame takes the slot after the sheets.
+            # An overridden prompt does not cite it, so it stays unattached.
+            if continuity_frame and not (prompt_override and prompt_override.strip()):
+                if len(reference_images or []) < 9:
+                    from core.shot_continuity import anchor_first_frame
+                    reference_images = (reference_images or []) + [continuity_frame]
+                    shot['video_prompt'] = anchor_first_frame(
+                        shot.get('video_prompt') or '', len(reference_images))
+                else:
+                    logger.warning(f"[CONTINUITY] Shot {shot_index}: all 9 reference slots are in "
+                                   f"use; the previous clip's last frame is not attached")
 
             # Voice attachment (flag-gated Phase 5): a character voice
             # reference or the shot's dialogue-line audio rides the workflow's

@@ -870,6 +870,8 @@ def generate_master_script(idea, director_name="default", target_length=None,
         # without quality here, so turn it off for story-generation calls.
         provider.disable_thinking()
 
+    from core.progress_reporter import current as _progress_current
+    _progress_current().stage("Master script")
     master_director = resolve_master_script_director(director_name, master_script_director)
     # The dialogue language the idea names ("Dialogs in Urdu") is told to the
     # screenplay prompts explicitly - left implicit in the idea, models drift
@@ -922,6 +924,8 @@ def generate_scenes(idea, master_script, director_name="default", target_length=
     Returns:
         The story dict — scenes included, with ``master_script`` carried along
     """
+    from core.progress_reporter import current as _progress_current
+    _progress_current().stage("Scenes")
     if provider is None:
         provider = get_provider()
         provider.disable_thinking()

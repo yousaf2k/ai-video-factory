@@ -2,12 +2,15 @@
 Shot Planner - Plan cinematic shots using LLM directors.
 """
 from core.llm_engine import get_provider
+from core import progress_reporter
 from core.director_loader import load_director_prompt
 from core.logger_config import setup_director_logger
 from core.log_decorators import log_director_call
 from core.keep_awake import keep_system_awake
 from core.character_matching import canonicalize_scene_cast, resolve_character_name
 from core.scene_ids import next_scene_id
+from core.staging import (apply_staging_lock, normalize_continuity_flags, shot_staging,
+                          staging_problems)
 from core.dialogue import (SPEECH_FIT_SHARE, character_voice, format_dialogue,
                            scene_dialogue, shot_dialogue, speaking_seconds,
                            unplaced_dialogue)
@@ -160,6 +163,26 @@ SUB_SHOT_INSTRUCTION = (
     "framing changes."
 )
 
+# Closing reminder of the staging rules (directors/shots/base/staging_rules.md).
+# Sent with every plan so custom directors that skip the base layer still stage.
+STAGING_INSTRUCTION = (
+    "\nSTAGING FIRST: Before writing a shot's prompts, fill its \"staging\" object: "
+    "{camera_angle, subjects: [{name, screen_position: left|center|right|off-screen, "
+    "facing: screen-left|screen-right|toward-camera|away-from-camera, eyeline, "
+    "travel: none|screen-left|screen-right|toward-camera|away-from-camera}], background, light, "
+    "light_from: behind-people|behind-camera|screen-left|screen-right|overhead|even, "
+    "light_change, end_state, line_cross, direct_address}. \"background\" is what this camera angle "
+    "sees behind the people; a reverse angle sees the other side of the set. \"light\" is one text "
+    "(color, hardness, air; never the sun, moon or another source), copied word for word into every "
+    "shot of the scene; \"light_from\" is its direction as THIS camera sees it and turns with the "
+    "camera. Name the sun only in a shot that faces it. If the scene has fog, it is still, even haze, never drifting; if not, do not mention fog or haze. Take the positions from the scene's \"blocking\" and from the "
+    "previous shot's end_state. Characters keep their side of the frame and their direction of "
+    "travel for the whole scene unless line_cross explains the change. People in a conversation "
+    "look at each other, never at the camera. Write movement relative to the camera (\"walks away "
+    "from the camera, seen from behind\"), never just \"walks forward\". State the staging in "
+    "image_prompt and at the start of [Shot 1] in video_prompt.\n"
+)
+
 
 def extract_scene_durations(scenes):
     """Collect (scene_id, seconds) for scenes that carry a duration field.
@@ -223,7 +246,7 @@ RULES:
 - Generate shots ONLY for the scenes listed above.
 - Each shot's "duration" must be between {MIN_SHOT_DURATION} and {cap:g} seconds.
 - The durations of a scene's shots must sum to approximately that scene's duration above.
-- Each scene MUST have at least one shot, and shots within a scene must use different camera angles (wide, close-up, detail, etc.).
+- Each scene MUST have at least one shot, and a new shot must have a reason (new speaker, reaction, beat or detail). Keep the camera on one side of the action for the whole scene.
 - Never add padding shots just to split time; prefer fewer, longer shots when the action supports them, and short inserts only when they add new information.
 """
     return instruction, safety_cap
@@ -347,6 +370,7 @@ def _scene_outline_entry(scene, is_target=False, include_dialogue=False):
         ("location", "Location"),
         ("characters", "Characters"),
         ("action", "Action"),
+        ("blocking", "Blocking"),
         ("emotion", "Emotion"),
         ("narration", "Narration"),
     ):
@@ -491,7 +515,8 @@ DIALOGUE_INSTRUCTION = (
     "- STAGE THE SPEAKERS: frame the speaking character on screen (medium shot or "
     "close-up) while they deliver, so their lips animate; cut to reverse angles for "
     "exchanges and give the listener a silent reaction beat. A line heard while its "
-    "speaker is out of frame must be written as off-screen.\n"
+    "speaker is out of frame must be written as off-screen. The speaker talks to the "
+    "listener, not to the lens: three-quarter or profile view, eyes on the listener's side.\n"
     "- VOICE: at every line a character speaks, copy their \"voice\" description from "
     "STORY CHARACTERS VERBATIM - identical wording in every shot. Give each vocal "
     "source a stable (S1)/(S2) ID within the clip.\n"
@@ -542,6 +567,8 @@ def _rewrite_scene_dialogue(scene, scene_shots, shots_director, max_shot_duratio
             "duration": s.get('duration'),
             "characters": s.get('characters'),
             "camera": s.get('camera'),
+            "continues_from_previous": s.get('continues_from_previous'),
+            "staging": s.get('staging'),
             "video_prompt": s.get('video_prompt'),
         }
         for i, s in enumerate(scene_shots)
@@ -550,7 +577,7 @@ def _rewrite_scene_dialogue(scene, scene_shots, shots_director, max_shot_duratio
     prompt = f"""{get_shot_duration_instruction(max_shot_duration)}
 {SUB_SHOT_INSTRUCTION}
 {VIDEO_PROMPT_TIMING_INSTRUCTION}
-{DIALOGUE_INSTRUCTION}
+{DIALOGUE_INSTRUCTION}{STAGING_INSTRUCTION}
 The shots below were planned for one scene of a film, but they do not speak all of the scene's scripted dialogue. Rewrite them so that EVERY scripted line is spoken.
 """
     if story_context:
@@ -560,6 +587,7 @@ SCENE:
 location: {scene.get('location')}
 characters: {scene.get('characters')}
 action: {scene.get('action')}
+blocking: {scene.get('blocking') or '(not given)'}
 emotion: {scene.get('emotion')}
 narration (the narrator's voice-over, never a character's speech): {scene.get('narration') or '(none)'}
 scene_duration: {scene.get('scene_duration')} seconds
@@ -576,7 +604,7 @@ SPEAKING VOICES (copy VERBATIM wherever the character speaks):
 CURRENT SHOTS (in order):
 {json.dumps(payload, ensure_ascii=False, indent=1)}
 
-Return a JSON array with the COMPLETE corrected list of shots for this scene in playing order. Each item is a full shot object with the same fields as the input shots: scene_id, characters, props, duration, camera, continues_from_previous, image_prompt, motion_prompt, video_prompt, soundfx_prompt, music_prompt. Requirements:
+Return a JSON array with the COMPLETE corrected list of shots for this scene in playing order. Each item is a full shot object with the same fields as the input shots: scene_id, characters, props, duration, camera, continues_from_previous, staging, image_prompt, motion_prompt, video_prompt, soundfx_prompt, music_prompt. Requirements:
 - every scripted line appears VERBATIM inside <d>[Language] ...</d> in exactly one shot, in playing order; lines a current shot already speaks keep their wording;
 - the scene's shots still sum to about {scene.get('scene_duration')} seconds and no shot exceeds the clip cap;
 - each video_prompt keeps the required format and the visual continuity of the scene (same setting, costumes and props).
@@ -811,6 +839,89 @@ def rebalance_speech_durations(shots, max_shot_duration=None):
     return changed
 
 
+def repair_staging(shots, shots_director="default", prompt_kind=None):
+    """Re-ask the LLM once to fix shots whose staging breaks film grammar.
+
+    Swapped sides, reversed travel, eyes on the lens, a background or light that
+    does not match the scene, moving fog, and unstaged characters
+    (see core.staging) are sent back together with the rest of their scene. A fix is
+    kept only when its prompt is still valid and still speaks the same lines.
+    """
+    if not isinstance(shots, list):
+        return shots
+    problems = staging_problems(shots)
+    if not problems:
+        return shots
+    for pos, found in problems.items():
+        logger.warning(f"Shot {pos + 1}: staging problems: {'; '.join(found)}")
+    print(f"[INFO] Fixing the staging of {len(problems)} shot(s) (positions, eyelines, screen direction)")
+
+    scenes = {str(shots[pos].get("scene_id")) for pos in problems}
+    fields = ("scene_id", "duration", "characters", "continues_from_previous", "staging",
+              "image_prompt", "motion_prompt", "video_prompt")
+    payload = [
+        {"position": pos, "problems": problems.get(pos, []),
+         **{key: shot.get(key) for key in fields}}
+        for pos, shot in enumerate(shots)
+        if isinstance(shot, dict) and str(shot.get("scene_id")) in scenes
+    ]
+    try:
+        rules = load_director_prompt("shots", "", "base/staging_rules")
+        response = get_provider().ask(f"""{rules}
+{VIDEO_PROMPT_TIMING_INSTRUCTION}
+
+The shots below are listed in playing order. Those with a non-empty "problems" list break the staging rules above. Fix ONLY those shots: correct "staging", then rewrite "image_prompt", "motion_prompt" and "video_prompt" so that they show the corrected staging. Keep the format, sections, reference labels, cut times, story action and every <d>...</d> line of each video_prompt exactly as they are. The other shots are context.
+
+Return a JSON array with one item per fixed shot:
+{{"position": <original position>, "staging": {{...}}, "image_prompt": "...", "motion_prompt": "...", "video_prompt": "..."}}
+
+SHOTS:
+{json.dumps(payload, ensure_ascii=False, indent=1)}
+""", response_format="application/json")
+        fixes = extract_and_repair_json(response)
+    except Exception as e:
+        logger.warning(f"Staging repair failed (keeping the planned shots): {e}")
+        return shots
+
+    if prompt_kind is None:
+        name = (shots_director or "").lower()
+        prompt_kind = "r2v" if "r2v" in name else "t2v" if "t2v" in name else "i2v"
+    fixed = 0
+    for fix in fixes if isinstance(fixes, list) else [fixes]:
+        pos = fix.get("position") if isinstance(fix, dict) else None
+        if not isinstance(pos, int) or pos not in problems:
+            continue
+        shot = shots[pos]
+        candidate = {**shot, **{key: fix[key] for key in
+                                ("staging", "image_prompt", "motion_prompt", "video_prompt")
+                                if fix.get(key)}}
+        if shot_staging(candidate) is None or shot_dialogue(candidate) != shot_dialogue(shot):
+            continue
+        if (candidate.get("video_prompt") != shot.get("video_prompt")
+                and validate_video_prompt(candidate.get("video_prompt"), shot.get("duration"),
+                                          prompt_kind=prompt_kind)):
+            continue
+        trial = list(shots)
+        trial[pos] = candidate
+        if len(staging_problems(trial).get(pos, [])) > len(problems[pos]):
+            continue
+        shot.update(candidate)
+        fixed += 1
+    logger.info(f"Staging repair: {fixed}/{len(problems)} shot(s) fixed")
+    left = staging_problems(shots)
+    if left:
+        print(f"[WARN] {len(left)} shot(s) still have staging problems; see the log")
+    return shots
+
+
+def finish_shot_staging(shots, shots_director="default", prompt_kind=None):
+    """Last planning step: fix the staging, then write it into every prompt."""
+    normalize_continuity_flags(shots)
+    repair_staging(shots, shots_director, prompt_kind)
+    apply_staging_lock(shots)
+    return shots
+
+
 def plan_shots_batch(scenes_batch, batch_num, total_batches, max_shots_instruction, shots_director,
                      characters_block="", max_shot_duration=None, base_override=None, characters=None,
                      props_block="", story_context_block="", rewrite_story_context=""):
@@ -835,8 +946,7 @@ IMPORTANT: Generate ONLY shots for these {len(scenes_batch)} scenes in this batc
 {duration_instruction}
 {SUB_SHOT_INSTRUCTION}
 {VIDEO_PROMPT_TIMING_INSTRUCTION}
-{build_dialogue_instruction(scenes_batch)}
-"""
+{build_dialogue_instruction(scenes_batch)}{STAGING_INSTRUCTION}"""
 
     # The batch's prompt format follows the base override, not the director
     # name — named directors (studio_ghibli) with an r2v/t2v base_override
@@ -873,6 +983,7 @@ IMPORTANT: Generate ONLY shots for these {len(scenes_batch)} scenes in this batc
                 max_shot_duration=max_shot_duration, prompt_kind=prompt_kind,
                 characters=characters, story_context=rewrite_story_context)
             rebalance_speech_durations(shots, max_shot_duration)
+            finish_shot_staging(shots, shots_director, prompt_kind)
             return shots
         except (FileNotFoundError, ValueError) as exc:
             # FileNotFoundError: missing director file; ValueError: usually an
@@ -1664,6 +1775,11 @@ IMPORTANT SHOT DISTRIBUTION:
 - Each scene MUST have at least 1 shot with different camera angles.
 """
 
+    # Live progress for the web UI (no-op unless a run is bound to this thread).
+    # Captured here because the parallel batch workers run on other threads.
+    reporter = progress_reporter.current()
+    reporter.stage("Shots")
+
     # Use batch processing if there are many scenes to avoid truncation.
     # Batch size and parallelism come from the active provider's tuning.
     tuning = get_llm_tuning(LLM_PROVIDER)
@@ -1671,6 +1787,7 @@ IMPORTANT SHOT DISTRIBUTION:
     if scene_count > batch_size:
         # Split scenes into batches
         total_batches = (scene_count + batch_size - 1) // batch_size
+        reporter.set_units(total_batches)
         batches = []
 
         for batch_num in range(total_batches):
@@ -1774,6 +1891,7 @@ CRITICAL SHOT REQUIREMENTS:
                     completed += 1
                     logger.info(f"Completed batch {batch_data['batch_num']}/{batch_data['total_batches']} ({completed}/{total_batches} total)")
                     print(f"[INFO] Batch {batch_data['batch_num']}/{batch_data['total_batches']} complete ({completed}/{total_batches})")
+                reporter.unit_done()
 
                 return result, batch_data['batch_num']
 
@@ -1796,6 +1914,7 @@ CRITICAL SHOT REQUIREMENTS:
                         batch_num = futures[future]
                         logger.error(f"Batch {batch_num} failed: {e}")
                         print(f"[ERROR] Batch {batch_num} failed: {e}")
+                        reporter.unit_done()
 
             # Sort results by batch_num to ensure correct order
             batch_results.sort(key=lambda x: x[0])
@@ -1833,6 +1952,7 @@ CRITICAL SHOT REQUIREMENTS:
                     shot['batch_number'] = batch_data['batch_num']
 
                 all_shots.extend(batch_shots)
+                reporter.unit_done()
 
         logger.info(f"Batch processing complete: {len(all_shots)} total shots generated")
 
@@ -1875,6 +1995,7 @@ CRITICAL SHOT REQUIREMENTS:
         f"{SUB_SHOT_INSTRUCTION}"
         f"{VIDEO_PROMPT_TIMING_INSTRUCTION}"
         f"{build_dialogue_instruction(scenes)}"
+        f"{STAGING_INSTRUCTION}"
     )
 
     # The batch's prompt format follows the base override, not the director
@@ -1928,6 +2049,7 @@ CRITICAL SHOT REQUIREMENTS:
                 max_shot_duration=max_shot_duration, prompt_kind=prompt_kind,
                 characters=story_characters, story_context=rewrite_story_context)
             rebalance_speech_durations(shots, max_shot_duration)
+            finish_shot_staging(shots, shots_director, prompt_kind)
 
             # Enforce max_shots limit if specified
             if max_shots and len(shots) > max_shots:

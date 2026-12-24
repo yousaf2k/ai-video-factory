@@ -7,6 +7,7 @@ import type {
   ProjectListItem,
   CreateProjectRequest,
   UpdateProjectRequest,
+  LLMProgress,
   Story,
   UpdateStoryRequest,
   MasterScriptResponse,
@@ -202,6 +203,12 @@ class ApiClient {
     const response = await this.client.put<Project>(`/api/projects/${projectId}/script`, {
       master_script: masterScript,
     });
+    return response.data;
+  }
+
+  /** Latest live progress of story/scene/shot generation ({status: 'idle'} when none). */
+  async getLLMProgress(projectId: string): Promise<LLMProgress> {
+    const response = await this.client.get<LLMProgress>(`/api/projects/${projectId}/story/llm-progress`);
     return response.data;
   }
 

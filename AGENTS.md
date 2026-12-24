@@ -67,6 +67,7 @@ the one-click combined call for ThenVsNow/ASMR/prompts-file projects. See
 - **Director system** (`director_loader.py`): modular prompt templates in `directors/` with `{{include:name}}` composition and `{USER_INPUT}` placeholder.
 - **Story pipeline** (`story_engine.py`, `story_stages.py`, `shot_planner.py`): master script → scenes → shots with camera movements, prompts, durations; scene duration validation and auto-correction; master-script hash tracks scene staleness.
 - **Dialogue layer** (`dialogue.py`): scripted movie dialogue — speech matching/normalisation helpers shared by the story pass and the shot planner's coverage check (see `docs/features/MOVIE_DIALOGUE.md`).
+- **Staging & continuity** (`staging.py`, `shot_continuity.py`): each shot's `staging` (positions, facing, eyelines, travel) is checked against film grammar, repaired once and written into `video_prompt`; `continues_from_previous` shots start on the previous clip's last frame (`SHOT_CONTINUITY`). See `docs/features/SHOT_STAGING.md`.
 - **Generation layer** (`image_generator.py`, `comfyui_image_generator.py`, `geminiweb_image_generator.py`, `flowweb_image_generator.py`, `comfy_client.py`, `flowweb_video_generator.py`): Gemini API / ComfyUI (Flux, Krea2, HiDream, Z-Image) / GeminiWeb + Google Flow browser automation for images; Wan 2.2, MiniMax H3, LTX-2 via ComfyUI for video.
 - **ComfyUI server pool** (`comfyui_servers.py`): registry of ComfyUI servers, each with a URL, optional input/output directories, a concurrent-request limit and the asset types it renders (`all` / `image` / `video` / `audio` / `background` / `music`). The queue routes every ComfyUI item to an enabled, online server allowed for its asset type with a free slot (least busy wins), so several machines render in parallel. The default server is the `.env` setup (`COMFY_URL`, `COMFY_OUTPUT_DIR`, `COMFY_INPUT_DIR`, `CONCURRENT_COMFYUI_LIMIT`) — editable, not deletable; extra servers live in `comfyui_servers.json` next to `.env`. Code binds the chosen server with `comfyui_servers.use_server()` / `bind()`; `comfy_client` resolves every URL and directory through `current_server()`, so unbound callers keep using the default server. Remote servers fetch results and send input images over HTTP.
 - **Workflow compiler** (`prompt_compiler.py`, `workflow_loader.py`): auto-discovers workflows from `workflow/`, supports API JSON and Workflow JSON, detects node IDs via title tags (`[prompt]`, `[image_in]`, `[video_out]`, …) or heuristics.
@@ -78,7 +79,7 @@ the one-click combined call for ThenVsNow/ASMR/prompts-file projects. See
 
 **Backend** (`web_ui/backend/`) — FastAPI + WebSocket (`/api/ws/progress/{project_id}`):
 - `api/`: routers — `projects.py`, `stories.py`, `editor.py`, `shots.py`, `queue.py`, `assets.py`, `config_api.py`, `comfyui.py` (server pool CRUD / status / test), `agent.py` (AI Agent Assistant REST + `/api/agent/ws` streaming chat)
-- `services/`: business logic — `project_service.py`, `generation_service.py`, `queue_service.py`, `asset_service.py`, `export_service.py`, `agent/` (engine, 62-tool registry incl. `view_image` vision, skills loader, MCP client — see `docs/features/AGENT_ASSISTANT.md`)
+- `services/`: business logic — `project_service.py`, `generation_service.py`, `queue_service.py`, `asset_service.py`, `export_service.py`, `agent/` (engine, 65-tool registry incl. `view_image` vision and shot review (`shot_review.py`), skills loader, MCP client — see `docs/features/AGENT_ASSISTANT.md`)
 - `models/`: Pydantic schemas per domain (project, story, shot, queue, asset, agent)
 
 **Frontend** (`web_ui/frontend/`) — Next.js 14 App Router, React Query, Radix UI + Tailwind CSS, Zustand, DnD Kit:
@@ -157,7 +158,7 @@ directors/
 │   ├── movie/           # action, horror, comedy, drama, sci-fi, thriller, marvel_action, … + _base/_contexts/_styles (screenplay + scene dialogue schema)
 │   └── then_vs_now/     # FLFI2V comparative storytelling
 └── shots/
-    ├── base/            # base_shots_standard, base_shots_r2v, base_shots_r2v_singularity, base_shots_t2v
+    ├── base/            # base_shots_standard, base_shots_r2v, base_shots_r2v_singularity, base_shots_t2v, staging_rules (included by all four)
     ├── cameras/         # gopro, disney/ghibli/pixar animation, imax, horror, rockstar, marvel
     ├── contexts/        # visual context packs (greek, roman, indus, gta6, prehistoric, superhero universe, …)
     ├── soundfx/         # soundfx_default, soundfx_marvel

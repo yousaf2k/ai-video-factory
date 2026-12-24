@@ -148,6 +148,28 @@ export interface ProjectListItem {
   story?: Story;
 }
 
+/** Live progress of an LLM story/scene/shot run (pushed over the project WebSocket). */
+export interface LLMProgress {
+  status: 'idle' | 'running' | 'completed' | 'failed';
+  project_id?: string;
+  task?: string;
+  stage?: string | null;
+  stage_index?: number;
+  stage_count?: number;
+  stages?: string[];
+  /** Overall percent across all stages, 0-100. */
+  percent?: number;
+  stage_percent?: number;
+  detail?: string | null;
+  elapsed_seconds?: number;
+  eta_seconds?: number | null;
+  error?: string | null;
+  updated_at?: number;
+}
+
+/** LLMProgress plus the client time it arrived, so the clock can tick between updates. */
+export type LLMProgressState = LLMProgress & { received_at: number };
+
 export interface Story {
   title: string;
   description?: string;
@@ -189,6 +211,8 @@ export interface Scene {
   action: string;
   emotion: string;
   narration: string;
+  /** Floor plan of the scene; shot planning stages every shot from it. */
+  blocking?: string;
   /** Scripted lines in playing order; shot planning speaks every one of them. */
   dialogue?: DialogueLine[];
   scene_duration?: number;

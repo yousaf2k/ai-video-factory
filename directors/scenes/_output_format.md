@@ -66,6 +66,7 @@ Respond with a single valid JSON object only — no commentary before or after i
       "location": "Short name of the setting",
       "characters": "Who is in the scene",
       "action": "What happens in this scene",
+      "blocking": "Where everyone is and how they move, as a floor plan in 2-4 sentences: who is on the left and who on the right when they face each other, what each one faces, the landmarks they move from and to (door, window, road), and the positions they END the scene in.",
       "emotion": "Primary emotion of the scene",
       "narration": "Voice-over text. Write EXACTLY enough text to fill the scene_duration. Since average speaking rate is ~2.5 words per second, a 60-second scene needs ~150 words of narration.",
       "music_prompt": "Instrumental background music direction for this scene: genre/mood, tempo, key instruments, dynamics (e.g., 'slow melancholic piano with ambient pads, 70 BPM, builds to warm strings'). No lyrics, no vocals, 1-2 sentences.",
@@ -75,6 +76,14 @@ Respond with a single valid JSON object only — no commentary before or after i
   ]
 }
 ```
+
+## Blocking Rules
+
+- `blocking` is what keeps the shots of a scene consistent: every shot of the scene is staged from it. Name the characters, use fixed landmarks from `set_prompt`, and say who faces whom.
+- Say where movement goes ("from the gate toward the river, his back to the village"), never just "walks forward".
+- A scene that continues in the same location opens with the positions the previous scene's `blocking` ended in.
+- `set_prompt` says what lies at both ends or on opposite sides of the space, and where the light comes from, so that a reverse angle has something of its own to show. Name one fixed place for the light source ("low sun over the open water"). If the scene has fog or mist, describe it as still, even haze, unless its movement is part of the story.
+- No camera language here: the shots stage decides the angles.
 
 ## Props Rules (recurring objects that need reference sheets)
 

@@ -1597,6 +1597,11 @@ VOICE_REFERENCE_WORKFLOWS = {
 # REF2VIDEO_MODE_PLAN.md, Q1/D5/D8).
 REF2VIDEO_VOICE_REFS = _env_bool("REF2VIDEO_VOICE_REFS", False)
 
+# Shots planned as the same camera take as the shot before them
+# (continues_from_previous) start on the previous clip's last frame. Off = every
+# clip starts from its own image / reference sheets.
+SHOT_CONTINUITY = _env_bool("SHOT_CONTINUITY", True)
+
 # Drama3 voice_guidance applied to narration when the Narrator's encoded voice
 # slot is wired — how strongly the take adheres to the reference voice (0 =
 # workflow default; 1.0 keeps the narration on the narrator's voice, ~2x
@@ -2157,6 +2162,9 @@ AGENT_HISTORY_MAX_MESSAGES = int(os.getenv("AGENT_HISTORY_MAX_MESSAGES", "40"))
 # turn travel with one agent prompt.
 AGENT_VISION_MAX_PIXELS = int(os.getenv("AGENT_VISION_MAX_PIXELS", "1568"))
 AGENT_VISION_MAX_IMAGES = int(os.getenv("AGENT_VISION_MAX_IMAGES", "4"))
+
+# Agent shot review (review_shots): frames sampled from each clip for the model.
+AGENT_REVIEW_FRAMES = int(os.getenv("AGENT_REVIEW_FRAMES", "6"))
 
 # Reasoning/thinking effort per provider: defined in the THINKING LEVEL
 # CONFIGURATION section below (standard levels for every provider, mapped to

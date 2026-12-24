@@ -1,4 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
+import { api } from '@/services/api';
+import type { LLMProgress, LLMProgressState } from '@/types';
 
 interface ProgressMessage {
     type: string;
@@ -21,6 +23,22 @@ export const useProgress = (
     const [sceneProgress, setSceneProgress] = useState<Record<string, number>>({});
     // True while a story generation is running (e.g. started via the AI Agent)
     const [storyGenerating, setStoryGenerating] = useState(false);
+    // Live percent / stage / ETA of LLM story, scene and shot generation
+    const [llmProgress, setLLMProgress] = useState<LLMProgressState | null>(null);
+
+    // Pick up a run that was already going when this page loaded
+    useEffect(() => {
+        if (!projectId) return;
+        let cancelled = false;
+        api.getLLMProgress(projectId)
+            .then((state: LLMProgress) => {
+                if (!cancelled && state.status !== 'idle') {
+                    setLLMProgress({ ...state, received_at: Date.now() });
+                }
+            })
+            .catch(() => { /* progress is optional; the bar simply stays hidden */ });
+        return () => { cancelled = true; };
+    }, [projectId]);
 
     useEffect(() => {
         if (!projectId) return;
@@ -55,6 +73,12 @@ export const useProgress = (
                         if (data.type === 'completed' || data.type === 'cancelled') {
                             setStoryGenerating(false);
                         }
+                    }
+                    if (data.type === 'llm_progress') {
+                        setLLMProgress({
+                            ...(data as unknown as LLMProgress),
+                            received_at: Date.now(),
+                        });
                     }
                     if (data.type === 'story_updated') {
                         setStoryGenerating(false);
@@ -161,5 +185,5 @@ export const useProgress = (
         });
     }, []);
 
-    return { shotProgress, sceneProgress, storyGenerating, clearProgress };
+    return { shotProgress, sceneProgress, storyGenerating, clearProgress, llmProgress };
 };

@@ -316,6 +316,9 @@ class LLMProvider(ABC):
 
     def _emit_stream_delta(self, state: dict, content: str = "", thinking: str = ""):
         """Print thinking and content deltas cleanly separated on the console."""
+        # Live progress for story stages (a no-op unless a run is bound)
+        from core.progress_reporter import current as _progress_current
+        _progress_current().chars(len(content or "") + len(thinking or ""))
         if thinking:
             if not state.get("in_thinking"):
                 print("\n[thinking] ", end="", flush=True)

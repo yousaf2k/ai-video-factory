@@ -7,6 +7,7 @@ import { useParams } from "next/navigation";
 import Link from "next/link";
 import { useProject } from "@/hooks/useProjects";
 import { useProgress } from "@/hooks/useProgress";
+import { LLMProgressBar } from "@/components/progress/LLMProgressBar";
 import { formatDistanceToNow } from "date-fns";
 import { getMediaUrl } from "@/lib/utils";
 import { useCallback, useState } from "react";
@@ -60,7 +61,7 @@ export default function ProjectDetailPage() {
     queryClient.invalidateQueries({ queryKey: ["project", projectId] });
     queryClient.invalidateQueries({ queryKey: ["projects"] });
   }, [queryClient, projectId]);
-  const { storyGenerating } = useProgress(
+  const { storyGenerating, llmProgress } = useProgress(
     projectId,
     useCallback(() => {
       // Any queued generation (image/video/soundfx/music) finished — refresh
@@ -405,6 +406,11 @@ export default function ProjectDetailPage() {
             </div>
           </div>
         </div>
+      </div>
+
+      {/* Live progress + ETA for scene and shot generation started from here */}
+      <div className="mb-8">
+        <LLMProgressBar progress={llmProgress} />
       </div>
 
       {/* Story missing / failed banner — without a story the pipeline is stuck

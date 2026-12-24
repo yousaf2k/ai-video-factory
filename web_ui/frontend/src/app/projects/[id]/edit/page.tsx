@@ -28,6 +28,7 @@ import CharacterReferenceUpload from "@/components/characters/CharacterReference
 import PropReferenceUpload from "@/components/props/PropReferenceUpload";
 import BatchGenerateDialog from "@/components/scenes/BatchGenerateDialog";
 import { useProgress } from "@/hooks/useProgress";
+import { LLMProgressBar } from "@/components/progress/LLMProgressBar";
 import { Save, RefreshCw, X, BookOpen, Film, ChevronLeft, ChevronRight, Play, ArrowLeft, Clock, Video, ListMusic, Settings, CheckCircle2, UserCircle, Package, ListChecks, Plus, Trash2 } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
@@ -88,7 +89,7 @@ export default function ProjectEditPage() {
   // Keep WebSocket invalidation connected top-level for both tabs. The
   // story_updated hook picks up finished character/prop reference sheets so
   // their new image paths show without a manual reload.
-  useProgress(
+  const { llmProgress } = useProgress(
     projectId,
     useCallback(
       (id: string | number, type: 'shot' | 'scene') => {
@@ -820,6 +821,9 @@ export default function ProjectEditPage() {
           </div>
         </div>
       </div>
+
+      {/* Live progress + ETA for scene and shot generation */}
+      <LLMProgressBar progress={llmProgress} />
 
       {/* Tabs for Story and Shots */}
       <Tabs
