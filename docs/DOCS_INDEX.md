@@ -76,9 +76,10 @@ docs/
 | [Asset Library](features/ASSET_LIBRARY.md) 🆕 | Nested-category asset library and per-shot references |
 | [Ref2Video & Video Generation Types](features/REF2VIDEO.md) 🆕 | t2v / i2v / r2v video generation setting — reference sheets, MiniMax H3 Ref2VA prompts, props, voices |
 | [Movie Dialogue Layer](features/MOVIE_DIALOGUE.md) 🆕 | Screenplay-style `dialogue` on movie scenes — word budgets, verbatim carry-over, shot coverage checks, voice consistency, character voice references (Drama3 cloning), dialogue audio generation |
+| [Shot Staging](features/SHOT_STAGING.md) 🆕 | Positions, eyelines and screen direction per shot, and clips that start on the previous clip's last frame |
 | [Google Flow Image Generation](features/FLOW_IMAGE.md) 🆕 | `flow` image mode — browser automation of flow.google.com (projects, settings, Nano Banana models) |
 | [Logs Page](features/LOGS_PAGE.md) 🆕 | Structured log viewer at `/log` — phase 1: LLM call inputs/outputs with resizable split view |
-| [AI Agent Assistant](features/AGENT_ASSISTANT.md) 🆕 | In-app agent (left dock + `/agent`): 62 pipeline tools, skills, MCP support + the project's own MCP server |
+| [AI Agent Assistant](features/AGENT_ASSISTANT.md) 🆕 | In-app agent (left dock + `/agent`): 65 pipeline tools, shot review, skills, MCP support + the project's own MCP server |
 | **Then Vs Now** ([Quick Start](features/ThenVsNow/THEN_VS_NOW_QUICKSTART.md)) | FLFI2V reunion videos — scene requirements, departure videos, motion prompts, thumbnails |
 | **ASMR Glass Cutting** ([User Guide](features/asmr_glass_cutting/ASMR%20Glass%20Cutting%20-%20User%20Guide.md)) | ASMR project type — usage, prompts, troubleshooting |
 

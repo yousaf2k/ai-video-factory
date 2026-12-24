@@ -110,6 +110,7 @@ class Scene(BaseModel):
     location: str = Field(..., description="Scene location")
     characters: str = Field(..., description="Characters in scene")
     action: str = Field(..., description="Action happening")
+    blocking: Optional[str] = Field(default=None, description="Floor plan of the scene: who stands where, faces whom, moves from/to which landmark, and the end positions")
     emotion: str = Field(..., description="Emotional tone")
     narration: str = Field(..., description="Narrator voice-over text")
     dialogue: List[DialogueLine] = Field(default_factory=list, description="Scripted lines spoken on screen, in playing order")

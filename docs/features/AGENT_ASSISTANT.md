@@ -26,7 +26,7 @@ project files.
 Chat (WS) ──► AgentEngine ──► LLM (any provider, JSON tool-call protocol)
                  │  ▲
                  ▼  │ tool results
-             Tool registry (62 built-in tools wrapping the backend services)
+             Tool registry (65 built-in tools wrapping the backend services)
                  ├── Projects / Story / Scenes / Characters / Shots
                  ├── Generation queue (images, videos, SFX, narration, replan)
                  ├── Workflows / Directors / App config / Asset library
@@ -103,12 +103,13 @@ control is hidden.
 | `AGENT_SKILLS_DIR` | `agent_skills` | Skills folder |
 | `AGENT_DATA_DIR` | `output/agent` | Config + conversations storage |
 | `AGENT_HISTORY_MAX_MESSAGES` | `40` | History window per prompt |
+| `AGENT_REVIEW_FRAMES` | `6` | Frames sampled from each clip by the shot review |
 
 API keys/base URLs come from the regular Configuration page per provider.
 
 ### Tools (enable/disable)
 
-62 built-in tools grouped by category — toggle any of them in
+65 built-in tools grouped by category — toggle any of them in
 **Agent → Settings → Tools**. Dangerous tools (delete project/shot/scene/
 character/file) are hidden behind a master switch in **General**.
 
@@ -123,6 +124,7 @@ character/file) are hidden behind a master switch in **General**.
 | characters | list_characters, add_character, update_character, delete_character†, generate_character_reference |
 | shots | list_shots, get_shot, update_shot, add_shot, delete_shot†, update_shots_bulk, select_shot_media |
 | generation | generate_shot_image, generate_shot_video, generate_shot_soundfx, batch_regenerate_shots, replan_shots, generate_project_thumbnail |
+| review | review_shots, get_shot_review, fix_reviewed_shots |
 | queue | get_queue, queue_action (cancel/pause/resume/requeue/force_start), cancel_project_generation |
 | workflows | list_workflows, read_workflow, write_workflow |
 | directors | list_directors, read_director, write_director |
@@ -157,6 +159,39 @@ Requirements and behaviour:
 - If the model/API rejects the images, the agent automatically retries
   text-only and says so.
 
+### Shot review (`review_shots` → `fix_reviewed_shots`)
+
+> "Review all shots" · "Check shots 3, 5 and 8-10" · "Review scene 2, look at the faces"
+
+1. **Review.** One LLM call per shot (in parallel for cloud providers) with frames
+   sampled from the clip, the last frame of the clip before it and the character
+   sheets, plus the shot's prompts and scene. Automatic prompt and staging checks
+   and a check for scripted dialogue no shot speaks are added. Nothing is changed.
+2. **Report.** The agent presents it in the chat. It is also saved to the project as
+   `reviews/review_<time>.md` and `.json`. A shot is *good*, has *minor issues*,
+   *needs a fix* or its review *failed*.
+3. **Question.** The agent asks which shots to fix. The engine refuses
+   `fix_reviewed_shots` in the same turn as the review, so nothing is rendered
+   before you have answered.
+4. **Fix.** What happens depends on the cause of the problem:
+
+| Cause | Action |
+|---|---|
+| `prompt` | Rewrite the video prompt, render the video |
+| `first_frame` (i2v) | Rewrite the image prompt, render the still, then the video |
+| `render` | The prompt is right: render the video again with a new seed |
+| `reference` (r2v) | Nothing automatic: regenerate the wrong character/background/prop sheet first |
+
+- Without a list, only shots that *need a fix* are fixed; name shots with minor issues.
+- Scripted `<d>` speech is kept word for word unless the problem is the dialogue
+  itself or you gave instructions. A rewrite that breaks the prompt format is
+  retried once, then refused.
+- A shot edited, re-rendered or queued since the review is skipped with the reason.
+- The previous prompts are kept in the report; previous renders stay as takes.
+- Limits: the audio is not reviewed, and flaws between two sampled frames can be
+  missed. Reading frames needs `ffmpeg`/`ffprobe` and a vision model; without them
+  the shot is judged from its still or prompts, and the report says so.
+
 ### File sandbox
 
 - **Read**: repository (docs, directors, workflows, …) + whole output folder.
@@ -176,7 +211,7 @@ Skills are instruction playbooks in `agent_skills/<name>/SKILL.md` (YAML
 frontmatter `name`/`description` + markdown body). The agent sees every
 skill's name/description in its system prompt and calls `read_skill` before
 following one. Create them in **Agent → Settings → Skills** or by hand — see
-`agent_skills/README.md`. Shipped examples: `fix-shot-prompt`,
+`agent_skills/README.md`. Shipped examples: `fix-shot-prompt`, `review-shots`,
 `new-project-wizard`, `empty-project-builder`, `project-health-check`.
 
 ### MCP support
@@ -191,7 +226,7 @@ Their tools appear to the agent as `mcp__<server>__<tool>`. No extra Python
 dependencies — the MCP client (stdio + HTTP) is implemented in-repo.
 
 **This project is itself an MCP server**: `mcp_server/server.py` exposes the
-same 62-tool registry to Claude Desktop, Cursor, ZCode, etc. over stdio JSON-RPC
+same 65-tool registry to Claude Desktop, Cursor, ZCode, etc. over stdio JSON-RPC
 (see `mcp_server/README.md` for client configs).
 
 ## API
@@ -235,7 +270,7 @@ same 62-tool registry to Claude Desktop, Cursor, ZCode, etc. over stdio JSON-RPC
 6. **Scheduled tasks** — "every night at 2am regenerate failed renders"
    (cron-style jobs driving the agent).
 7. **Multi-agent review** — a second model critiques shot prompts before
-   generation (cheap quality gate).
+   generation (the shot review covers rendered clips).
 8. **Undo log** — record every agent mutation (old→new) so the UI can offer
    one-click revert of an agent edit session.
 9. **Voice chat** — reuse the narration TTS/ASR stack to talk to the agent.

@@ -1257,3 +1257,18 @@ def test_apply_env_updates_is_a_no_op_without_changes(monkeypatch):
     original = config.COMFY_URL
     config_api.apply_env_updates({}, {"COMFY_URL": "http://127.0.0.1:1"})
     assert config.COMFY_URL == original
+
+
+def test_video_waits_for_a_new_still_queued_before_it(service, queue_service, registry, monkeypatch):
+    """The shot already has an old still, and a second server is free."""
+    _add()
+    monkeypatch.setattr(service.project_manager, "get_shots",
+                        lambda _: [{"id": "a", "index": 1, "image_generated": True}])
+    queue_service.add_items([_item(GenerationType.IMAGE, shot_index=1),
+                             _item(GenerationType.VIDEO, shot_index=1)])
+    spans = _record_renders(service, [])
+
+    asyncio.run(_drive(service, _completed(queue_service, 2)))
+
+    first, second = sorted(spans, key=lambda s: s["start"])
+    assert second["start"] >= first["end"]

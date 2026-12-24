@@ -27,7 +27,7 @@ subject_definitions:
 <Subject 2>: [ ... ]
 <Environment>: [location / architecture / terrain / atmosphere / lighting — cite the background <Picture N>]
 <Prop>: [physical object — appearance / material / persistent characteristics — cite its <Picture N>]
-<VFX>: [transient or persistent video effect — energy, glow, mist, sparks, liquid, debris — with its trigger and behavior; NO <Picture N>, never reference-attached]
+<VFX>: [transient or persistent video effect — energy, glow, sparks, liquid, debris — with its trigger and behavior; NO <Picture N>, never reference-attached]
 
 summary:
 [reference generation] [main action progression and the resulting state — what happens, how it develops, where it ends]
@@ -46,7 +46,7 @@ non_diegetic_music: ...
 ```
 
 - `id`: a short stable clip id (`x1`, `x2`, ... — unique per shot).
-- `subject_definitions`: one line per referenced subject — each character (cite its `<Picture N>`), the scene environment (cite the background `<Picture N>`), each physical prop under `<Prop>` (cite its `<Picture N>` reference sheet), and each transient or persistent effect under `<VFX>` (NO `<Picture N>` — effects are not reference-attached). Use `<Prop>` only for tangible recurring objects a reference sheet exists for; everything energy/glow/mist/particle goes under `<VFX>`. Each `<Prop>` line states the object's CURRENT state in this shot (sheathed at the hip, drawn in hand, damaged, burning) — the reference sheet fixes what the object is; your line fixes where it is and what state it is in now. Write unnumbered `<Prop>:` tags, one per prop — never `<Prop 1>:`. Stable identity only: face, hair, clothing, body characteristics, distinctive features, materials. NEVER put time-axis action here — evolving action belongs in `detailed_description`.
+- `subject_definitions`: one line per referenced subject — each character (cite its `<Picture N>`), the scene environment as seen from this shot's angle, without what is behind the camera (cite the background `<Picture N>`), each physical prop under `<Prop>` (cite its `<Picture N>` reference sheet), and each transient or persistent effect under `<VFX>` (NO `<Picture N>` — effects are not reference-attached). Use `<Prop>` only for tangible recurring objects a reference sheet exists for; everything energy/glow/particle goes under `<VFX>`. When the scene has fog, mist or haze hanging in the air, it is part of `<Environment>`, described as still and even, never `<VFX>`. Each `<Prop>` line states the object's CURRENT state in this shot (sheathed at the hip, drawn in hand, damaged, burning) — the reference sheet fixes what the object is; your line fixes where it is and what state it is in now. Write unnumbered `<Prop>:` tags, one per prop — never `<Prop 1>:`. Stable identity only: face, hair, clothing, body characteristics, distinctive features, materials. NEVER put time-axis action here — evolving action belongs in `detailed_description`.
 - `summary`: begins with the task-type prefix `[reference generation]`, then one short paragraph naming the main subjects, the action progression, and the final state — not merely the plot premise. Never introduce labels that `subject_definitions` did not define.
 - `retention_analysis`: one line per `<Subject N>` with its shots and a relationship marker — `fully_preserved`, `partially_preserved`, `attribute_transfer`, or `weak_reference`. Do not treat new actions or plot events as losses of fidelity.
 - `detailed_description`: the core field (rules below).
@@ -72,14 +72,14 @@ Strong: `The warrior lowers his center of gravity, shifts one foot forward, draw
 
 **Physical feedback everywhere.** Hair and clothing react to force, weapons recoil, dust rises from footsteps, ice cracks under pressure, nearby surfaces receive light from explosions, particles inherit momentum from impacts. Distant/background characters must state continuous movement explicitly.
 
-**Lighting and materials, not quality adjectives.** Specify light source and direction, warm/cool characteristics, exposure and contrast changes, reflections and wet-surface response, volumetric light/haze/atmospheric depth, depth of field and focus transitions, material response (skin, metal, fabric, glass, water, ice, stone). "Cinematic", "epic", "high quality" may support a description but never replace observable visual instructions. Motion blur only when justified by rapid motion.
+**Lighting and materials, not quality adjectives.** Specify light direction as seen from this shot's angle (staging `light_from`; name the sun, moon or a lamp only when it is in the picture), warm/cool characteristics, exposure and contrast changes, reflections and wet-surface response, volumetric light/haze/atmospheric depth, depth of field and focus transitions, material response (skin, metal, fabric, glass, water, ice, stone). "Cinematic", "epic", "high quality" may support a description but never replace observable visual instructions. Motion blur only when justified by rapid motion.
 
 **Acting through micro-actions.** Convert abstract emotions into observable behavior: eyes (gaze direction, blinking, widening, tracking), face (eyebrows, lip tension, jaw), breathing (chest/shoulder movement, recovery after exertion), posture (shoulders, spine, center of gravity), hands (grip tension, hesitation, release), attention (what the character looks at or reacts to).
 
 - Body in English. Preserve the original language only for dialogue inside `<d>` and visible on-screen text.
 - Open with one or two style sentences BEFORE `[Shot 1]` (e.g. "The target video is live-action, cinematic, warm practical lighting.").
 - `[Shot 1]` has NO timestamp. Later sub-shots: `[Shot 2] At 00:03.000, the camera cuts to...` — cut times strictly increasing, inside the clip `duration`, at least 0.7s before the end.
-- Clips under 3 seconds stay a single sub-shot; clips of 3+ seconds SHOULD use 2-4 sub-shots when the action has distinct beats.
+- Clips under 6 seconds stay a single sub-shot; clips of 6+ seconds use 2-3 when the action has distinct beats. Every cut restates who is where, facing where and looking at whom.
 - At a subject's first clear appearance, describe its referenced characteristics, position, and action within what is visible. Reuse the same label later without redefining it — inconsistent Subject redefinition across shots is a failure mode.
 - **Continuity**: maintain consistent screen direction unless a deliberate reversal is specified; track weapon position, body pose, object ownership and prop state between sub-shots; carry damage, dirt, blood, smoke and broken objects forward; preserve the intended reference anchor when a picture is a keyframe.
 - **Speakers and dialogue**: stable IDs `(S1)`, `(S2)`; a speaker keeps the same ID across sub-shots. Establish identity on first appearance. Spoken content verbatim inside `<d>` with a language tag: `The middle-aged baker with a calm, slightly raspy voice (S1) says: <d>[English] First batch of the morning.</d>` Voiceover uses the exact phrase `says in an off-screen voiceover` followed by `while his lips remain completely closed.`
@@ -97,6 +97,7 @@ Strong: `The warrior lowers his center of gravity, shifts one foot forward, draw
   "duration": 6,
   "camera": "close-up | medium | wide | ...",
   "continues_from_previous": false,
+  "staging": {"...": "see Staging Rules"},
   "image_prompt": "<scene composition prose — used for the scene background sheet, not rendered as a frame>",
   "motion_prompt": "<one-line motion summary>",
   "video_prompt": "<the complete id + six-section prompt above, as a single string>",
@@ -106,5 +107,5 @@ Strong: `The warrior lowers his center of gravity, shifts one foot forward, draw
 
 - `characters`: ordered — speaking/primary character first. Only characters that appear in this shot.
 - `props`: exact prop names from the story's `props` list, ordered by visual prominence — including props that are only carried, worn or visible in the background of this shot (a sheathed sword on the hip counts), so their reference sheet is attached in every shot where the object can be seen. State each prop's current state in its `<Prop>` line or the action text.
-- `continues_from_previous`: true ONLY when this shot directly continues the previous shot's action within the same scene (the pipeline may attach the previous clip's tail as a `<Video>` reference; the summary prefix then becomes `[reference generation + video continuation]`).
+- `continues_from_previous`: true ONLY when this shot carries on the previous shot's camera take without a cut. Write the prompt as usual: the pipeline attaches the previous clip's last frame and adds its citation itself.
 - The `video_prompt` value must be self-contained plain text (no JSON syntax) — it is sent to the video model exactly as written.

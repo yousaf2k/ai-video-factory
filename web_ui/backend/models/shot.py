@@ -35,6 +35,10 @@ class Shot(BaseModel):
     # joins against story.json compare strings on both sides
     _coerce_scene = scene_id_validator('scene_id')
 
+    # Staging (core.staging) and clip-to-clip continuity (core.shot_continuity)
+    staging: Optional[Dict[str, Any]] = Field(default=None, description="Blocking planned for this shot: camera_angle, subjects (screen_position, facing, eyeline, travel), end_state, line_cross, direct_address")
+    continues_from_previous: bool = Field(default=False, description="Same camera take as the previous shot: the clip starts on the previous clip's last frame")
+
     # FLFI2V mode fields
     is_flfi2v: bool = Field(default=False, description="Whether this shot uses FLFI2V (first/last frame image to video)")
     character_id: Optional[str] = Field(default=None, description="Character ID for FLFI2V shots")
@@ -105,6 +109,7 @@ class UpdateShotRequest(BaseModel):
     motion_prompt: Optional[str] = None
     character_variants: Optional[Dict[str, str]] = Field(default=None, description="Manual character-sheet variant override: {character name: variant name}. Empty dict clears overrides.")
     video_prompt: Optional[str] = None
+    continues_from_previous: Optional[bool] = None
     prompt_type: Optional[str] = None
     camera: Optional[str] = None
     narration: Optional[str] = None

@@ -347,6 +347,18 @@ export function SceneCard({
               </div>
 
               <div className="md:col-span-2">
+                <label className="text-xs text-muted-foreground">
+                  Blocking (who stands where, faces whom and moves where — shots are staged from it)
+                </label>
+                <Textarea
+                  value={editedScene.blocking || ""}
+                  onChange={(e) => setEditedScene({ ...editedScene, blocking: e.target.value })}
+                  className="mt-1 min-h-[40px] text-sm"
+                  placeholder="Rin on the left faces Kael on the right; Kael leaves through the door in the background, his back to us..."
+                />
+              </div>
+
+              <div className="md:col-span-2">
                 <label className="text-xs text-muted-foreground">Set Prompt (for background generation)</label>
                 <Textarea
                   value={editedScene.set_prompt || ""}
