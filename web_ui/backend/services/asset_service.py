@@ -333,6 +333,15 @@ class AssetService:
                 return self.system_template_entries(parts[2])
             return self.system_template_entries()
         cat = self._validate_cat(cat)
+        library_path = self._library_path(library_slug)
+        with self._lock:
+            letter, dir_abs, segments = self.resolve_category(library_path, cat, create=False)
+        entries = []
+        for filename in self._list_files(dir_abs):
+            entry = self._entry(letter, dir_abs, segments, filename)
+            if entry:
+                entries.append(entry)
+        return entries
 
     def system_template_entries(self, kind: Optional[str] = None) -> List[Dict[str, Any]]:
         """System sheet templates as text-asset entries (refs "sys/{kind}/{name}").
@@ -410,15 +419,6 @@ class AssetService:
             "ext": "md",
             "content": content,
         }
-        library_path = self._library_path(library_slug)
-        with self._lock:
-            letter, dir_abs, segments = self.resolve_category(library_path, cat, create=False)
-        entries = []
-        for filename in self._list_files(dir_abs):
-            entry = self._entry(letter, dir_abs, segments, filename)
-            if entry:
-                entries.append(entry)
-        return entries
 
     def list_all(self, library_slug: Optional[str] = None, type_filter: Optional[str] = None) -> List[Dict[str, Any]]:
         """Flat recursive listing of every managed asset (search / counts)."""
