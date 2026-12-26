@@ -20,7 +20,7 @@ import type { ThinkingSegment, ToolSegment } from '@/types/agent';
 /** Icon per tool, by what its name says it does. */
 const TOOL_ICONS: Array<[RegExp, LucideIcon]> = [
   [/^mcp__/, Plug],
-  [/^(get|list|read|search|find|select)_/, Search],
+  [/^(get|list|read|search|find|select|review)_/, Search],
   [/^(add|create)_/, Plus],
   [/^(delete|remove|clear)_/, Trash2],
   [/^cancel_/, Ban],

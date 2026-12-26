@@ -6,7 +6,7 @@
  *  - Asset Library: browse the library, multi-select to add (to pool / to shot)
  *  - Project Library: browse all projects' media and attach it in place
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import {
   Film,
@@ -86,11 +86,13 @@ export default function ShotReferencesDialog({ projectId, shot, open, onClose, c
   const shotId = shot.id ?? shot.index;
 
   const { data: attached = [] } = useShotReferences(projectId, open ? shotId : null);
+  // Shared type filter (All / Images / Videos / Audio / Music), kept static above the panes
+  const [typeFilter, setTypeFilter] = useState('all');
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-w-5xl h-[85vh] flex flex-col p-0 overflow-hidden bg-card border-border">
-        <DialogHeader className="p-4 pb-3 border-b">
+        <DialogHeader className="p-4 pb-3 border-b shrink-0">
           <DialogTitle className="text-base flex items-center gap-2">
             Shot {shot.index} — References
             {attached.length > 0 && (
@@ -101,8 +103,8 @@ export default function ShotReferencesDialog({ projectId, shot, open, onClose, c
           </DialogTitle>
         </DialogHeader>
 
-        {/* Segmented tabs */}
-        <div className="px-4 pt-3">
+        {/* Segmented tabs (static) */}
+        <div className="px-4 pt-3 shrink-0">
           <div className="flex items-center bg-muted/40 p-1 rounded-lg border shadow-sm w-fit">
             {([
               { key: 'story', label: 'Characters, Backgrounds & Props' },
@@ -126,18 +128,31 @@ export default function ShotReferencesDialog({ projectId, shot, open, onClose, c
           </div>
         </div>
 
-        <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3 flex flex-col">
+        {/* Static type filter (hidden on the story tab, which has no type filter) */}
+        {tab !== 'story' && (
+          <div className="px-4 pt-3 shrink-0">
+            <TypeFilterRow value={typeFilter} onChange={setTypeFilter} />
+          </div>
+        )}
+
+        {/* Body: each tab scrolls its own panes; header, tabs, filter and
+            bottom action bars stay fixed in place */}
+        <div className="flex-1 min-h-0 flex flex-col p-4 gap-3 overflow-hidden">
           {tab === 'story' && (
-            <StoryRefsTab projectId={projectId} shotId={shotId} shot={shot} attached={attached} scenes={scenes} characters={characters} props={storyProps} />
+            <ScrollPane>
+              <StoryRefsTab projectId={projectId} shotId={shotId} shot={shot} attached={attached} scenes={scenes} characters={characters} props={storyProps} />
+            </ScrollPane>
           )}
           {tab === 'project' && (
-            <ProjectAssetsTab projectId={projectId} shotId={shotId} shot={shot} attached={attached} />
+            <ScrollPane>
+              <ProjectAssetsTab projectId={projectId} shotId={shotId} shot={shot} attached={attached} typeFilter={typeFilter} />
+            </ScrollPane>
           )}
           {tab === 'library' && (
-            <LibraryPickerTab projectId={projectId} shotId={shotId} attachedRefs={attached.map((a) => a.ref)} />
+            <LibraryPickerTab projectId={projectId} shotId={shotId} attachedRefs={attached.map((a) => a.ref)} typeFilter={typeFilter} />
           )}
           {tab === 'projects' && (
-            <ProjectLibraryTab projectId={projectId} shotId={shotId} attachedRefs={attached.map((a) => a.ref)} />
+            <ProjectLibraryTab projectId={projectId} shotId={shotId} attachedRefs={attached.map((a) => a.ref)} typeFilter={typeFilter} />
           )}
         </div>
       </DialogContent>
@@ -274,11 +289,13 @@ function ProjectAssetsTab({
   shotId,
   shot,
   attached,
+  typeFilter,
 }: {
   projectId: string;
   shotId: string | number;
   shot: Shot;
   attached: ResolvedAssetRef[];
+  typeFilter: string;
 }) {
   const { data: pool = [], isLoading } = useProjectAssets(projectId);
   const attach = useAddShotReferences(projectId, shotId);
@@ -286,7 +303,6 @@ function ProjectAssetsTab({
   const removePool = useRemoveProjectAsset(projectId);
   const useAsSource = useReferenceAsSource(projectId, shotId);
   const [armedRemove, setArmedRemove] = useState<string | null>(null);
-  const [typeFilter, setTypeFilter] = useState('all');
 
   const attachedRefs = useMemo(() => new Set(attached.map((a) => a.ref)), [attached]);
   const visible = pool.filter((e) => typeFilter === 'all' || e.type === typeFilter);
@@ -360,7 +376,6 @@ function ProjectAssetsTab({
         <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
           Project asset pool
         </h3>
-        <TypeFilterRow value={typeFilter} onChange={setTypeFilter} />
         {visible.length === 0 ? (
           <EmptyBlock text="No project assets yet — add some from the Asset Library or Project Library tabs." />
         ) : (
@@ -592,10 +607,12 @@ function LibraryPickerTab({
   projectId,
   shotId,
   attachedRefs,
+  typeFilter,
 }: {
   projectId: string;
   shotId: string | number;
   attachedRefs: string[];
+  typeFilter: string;
 }) {
   const [cat, setCat] = useState('i');
   const { data: tree = [] } = useAssetTree();
@@ -603,7 +620,6 @@ function LibraryPickerTab({
   const addPool = useAddProjectAssets(projectId);
   const addRefs = useAddShotReferences(projectId, shotId);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [typeFilter, setTypeFilter] = useState('all');
 
   useEffect(() => setSelected(new Set()), [cat]);
 
@@ -641,13 +657,12 @@ function LibraryPickerTab({
   };
 
   return (
-    <div className="flex-1 flex flex-col space-y-3">
-      <TypeFilterRow value={typeFilter} onChange={setTypeFilter} />
+    <div className="flex-1 min-h-0 flex flex-col gap-3">
       <div className="flex gap-4 flex-1 min-h-0">
-        <div className="w-48 shrink-0 hidden md:block overflow-y-auto">
+        <div className="w-48 shrink-0 hidden md:flex flex-col min-h-0 overflow-y-auto rounded-lg border bg-muted/20 p-2">
           <AssetFolderTree nodes={tree} selectedPath={cat} onSelect={setCat} />
         </div>
-        <div className="flex-1 min-w-0 overflow-y-auto">
+        <div className="flex-1 min-w-0 min-h-0 overflow-y-auto pr-1">
           {isLoading ? (
             <LoadingBlock />
           ) : (
@@ -684,7 +699,7 @@ function LibraryPickerTab({
       </div>
 
       {selected.size > 0 && (
-        <div className="bg-background border rounded-lg shadow-lg px-4 py-2.5 flex items-center gap-2">
+        <div className="shrink-0 bg-background border rounded-lg shadow-lg px-4 py-2.5 flex items-center gap-2 ring-1 ring-primary/20">
           <span className="text-sm font-medium">{selected.size} selected</span>
           <div className="ml-auto flex gap-2">
             <Button variant="outline" size="sm" disabled={addPool.isPending} onClick={() => addSelected(false)}>
@@ -711,14 +726,15 @@ function ProjectLibraryTab({
   projectId,
   shotId,
   attachedRefs,
+  typeFilter,
 }: {
   projectId: string;
   shotId: string | number;
   attachedRefs: string[];
+  typeFilter: string;
 }) {
   const { data: projects = [], isLoading: projectsLoading } = useProjects();
   const [selectedPid, setSelectedPid] = useState<string>(projectId);
-  const [typeFilter, setTypeFilter] = useState('all');
   const { data: media = [], isLoading: mediaLoading } = useProjectMedia(selectedPid, true);
   const addPool = useAddProjectAssets(projectId);
   const addRefs = useAddShotReferences(projectId, shotId);
@@ -773,10 +789,13 @@ function ProjectLibraryTab({
   };
 
   return (
-    <div className="flex-1 flex flex-col space-y-3">
-      <TypeFilterRow value={typeFilter} onChange={setTypeFilter} />
+    <div className="flex-1 min-h-0 flex flex-col gap-3">
       <div className="flex gap-4 flex-1 min-h-0">
-        <div className="w-52 shrink-0 space-y-1 overflow-y-auto">
+        <div className="w-52 shrink-0 flex flex-col min-h-0 rounded-lg border bg-muted/20 p-2">
+          <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground px-2 pb-1.5 shrink-0">
+            Projects ({sortedProjects.length})
+          </p>
+          <div className="flex-1 min-h-0 overflow-y-auto space-y-1 pr-0.5">
           {projectsLoading && <LoadingBlock />}
           {sortedProjects.map((p) => (
             <button
@@ -796,8 +815,9 @@ function ProjectLibraryTab({
               )}
             </button>
           ))}
+          </div>
         </div>
-        <div className="flex-1 min-w-0 overflow-y-auto">
+        <div className="flex-1 min-w-0 min-h-0 overflow-y-auto pr-1">
           {mediaLoading ? (
             <LoadingBlock />
           ) : (
@@ -831,7 +851,7 @@ function ProjectLibraryTab({
       </div>
 
       {selected.size > 0 && (
-        <div className="bg-background border rounded-lg shadow-lg px-4 py-2.5 flex items-center gap-2">
+        <div className="shrink-0 bg-background border rounded-lg shadow-lg px-4 py-2.5 flex items-center gap-2 ring-1 ring-primary/20">
           <span className="text-sm font-medium">{selected.size} selected</span>
           <div className="ml-auto flex gap-2">
             <Button variant="outline" size="sm" disabled={addPool.isPending} onClick={() => addSelected(false)}>
@@ -857,18 +877,24 @@ function ProjectLibraryTab({
 // Small shared pieces
 // =====================================================================
 
+/** Scrollable pane: fills the remaining height and scrolls on its own. */
+function ScrollPane({ children }: { children: ReactNode }) {
+  return <div className="flex-1 min-h-0 overflow-y-auto pr-1">{children}</div>;
+}
+
+/** Segmented type filter, styled like the tabs above it. Stays fixed while panes scroll. */
 function TypeFilterRow({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   return (
-    <div className="flex items-center gap-1 flex-wrap">
+    <div className="flex items-center gap-1 bg-muted/40 p-1 rounded-lg border shadow-sm w-fit flex-wrap">
       {TYPE_FILTERS.map((t) => (
         <button
           key={t.value}
           onClick={() => onChange(t.value)}
           className={cn(
-            'text-xs px-2.5 py-1 rounded-full border transition-colors',
+            'text-xs font-semibold px-3 py-1.5 rounded-md transition-all',
             value === t.value
-              ? 'bg-primary text-primary-foreground border-primary'
-              : 'text-muted-foreground hover:text-foreground border-border'
+              ? 'bg-background text-blue-600 shadow-sm ring-1 ring-border'
+              : 'text-muted-foreground hover:text-foreground'
           )}
         >
           {t.label}

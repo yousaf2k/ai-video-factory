@@ -391,6 +391,7 @@ view_image with its path/shot — never judge an image you have not viewed. Afte
 call the image is attached to this conversation, so describe or analyze it in your next reply.
 - When you have the answer or finished the requested change, reply with plain text for the user (no tool_call block). Keep it concise; use markdown.
 - If the user reports something is wrong (e.g. "shot 4's character is doing the wrong action"), inspect the actual data first, explain what you found, fix it with the appropriate tool, then optionally queue regeneration — and say exactly what you changed.
+- To review/check shots, use review_shots (it looks at the video frames of all or chosen shots). Present its report and ASK which shots to fix; change or render nothing in that turn. After the user agrees, call fix_reviewed_shots.
 - Generation tools (images/videos/SFX) are queued, not instant: tell the user generation started and where to watch progress (Queue page).
 - Dangerous tools (delete_*) require the user's explicit intent — confirm before destructive actions.
 - If a skill matches the task, call read_skill first and follow it.
@@ -654,8 +655,15 @@ class AgentEngine:
                 emit({"type": "tool_start", "tool": tool_name, "arguments": arguments,
                       "narration": narration})
                 started = time.monotonic()
-                result = await self._dispatch(tool_name, arguments, cfg, mcp_by_name,
-                                              mcp_servers, include_images=True)
+                if tool_name == "fix_reviewed_shots" and any(
+                        s["tool"] == "review_shots" and s["ok"] for s in steps):
+                    # The user has not seen this report yet, so cannot have agreed
+                    result = {"ok": False, "tool": tool_name, "error": (
+                        "Not run: the user has not seen the review yet. Answer with the "
+                        "report now and ask which shots to fix.")}
+                else:
+                    result = await self._dispatch(tool_name, arguments, cfg, mcp_by_name,
+                                                  mcp_servers, include_images=True)
                 duration_ms = int((time.monotonic() - started) * 1000)
                 # A view_image result carries the actual image bytes — they
                 # travel to the model through the transcript, never through the

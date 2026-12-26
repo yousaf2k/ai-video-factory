@@ -1420,6 +1420,10 @@ class ProjectManager:
                 'character_name': shot.get('character_name'),
                 'characters': shot.get('characters'),
                 'props': shot.get('props'),
+                # Blocking/eyelines/travel, and whether the clip carries on the
+                # previous clip's take (read by core.shot_continuity at render)
+                'staging': shot.get('staging'),
+                'continues_from_previous': bool(shot.get('continues_from_previous')),
                 # Status fields
                 'image_generated': shot.get('image_generated', False),
                 'image_path': shot.get('image_path'),

@@ -1599,7 +1599,10 @@ def _select_model(page, model: str) -> bool:
       const wanted = norm(desired);
       const oc = document.querySelector('.cdk-overlay-container');
       if (!oc) return false;
-      const nodes = Array.from(oc.querySelectorAll('[role="menuitem"], [role="option"], [role="menu"] button, [role="listbox"] > *'));
+      // Flow's model menu uses menuitemradio items (same as the aspect-ratio
+      // menu); without that role the lookup found nothing and the switch
+      // silently fell back to Flow's current default (Nano Banana 3).
+      const nodes = Array.from(oc.querySelectorAll('[role="menuitemradio"], [role="menuitem"], [role="option"], [role="menu"] button, [role="listbox"] > *'));
       const vis = nodes.filter(e => e.offsetParent && e.getClientRects().length > 0);
       let exact = null, partial = null;
       for (const e of vis) {
@@ -1614,7 +1617,8 @@ def _select_model(page, model: str) -> bool:
       return true;
     }""", desired)
     if not menu:
-        logger.warning(f"Flow model menu item '{desired}' not found")
+        seen = [c.get('text') for c in (page.evaluate(_POPOVER_CONTROLS_JS) or []) if c.get('text')]
+        logger.warning(f"Flow model menu item '{desired}' not found; visible controls: {seen[:20]}")
         page.keyboard.press("Escape")
         return False
     _real_click_marked(page)

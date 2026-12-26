@@ -54,6 +54,7 @@ def _apply_character_ref_path(character: dict, variant: str, variant_name: Optio
         raise ValueError(f"Variant '{variant_name}' not found on character '{character.get('name')}'")
     character[f"{variant}_reference_image_path"] = relative_path
 from web_ui.backend.services.project_service import ProjectService
+from web_ui.backend.services.llm_progress import run_with_progress, get_state as get_llm_progress_state
 from web_ui.backend.services.generation_service import get_generation_service
 from core.story_engine import (build_story, normalize_scene_ids,
                                generate_master_script, generate_scenes)
@@ -624,6 +625,15 @@ def _record_story_error(project_id: str, message: str, step: str = "story") -> N
         logger.warning("Could not record story error for %s", project_id)
 
 
+@router.get("/llm-progress")
+async def get_llm_progress(project_id: str):
+    """Latest live progress (percent, stage, ETA) of story/scene/shot generation.
+
+    Returns ``{"status": "idle"}`` when nothing is running or finished recently.
+    """
+    return get_llm_progress_state(project_id)
+
+
 @router.post("/generate")
 async def generate_story(project_id: str, request: RegenerateStoryRequest):
     """Generate story with new director"""
@@ -711,7 +721,10 @@ async def generate_story(project_id: str, request: RegenerateStoryRequest):
             logger.info(f"ThenVsNow story regenerated with {len(shots)} shots")
             return project_service.get_project(project_id)
         else:
-            story_json = build_story(idea, request.director, target_length, aspect_ratio)
+            # Off the event loop so the live progress messages keep flowing
+            story_json = await asyncio.to_thread(
+                run_with_progress, project_id, 'story', ['Master script', 'Scenes'],
+                build_story, idea, request.director, target_length, aspect_ratio)
             # The dedicated ThenVsNow/ASMR builders stamp project_type into the
             # story themselves; the generic (documentary/movie) path doesn't —
             # stamp it from project metadata so clients can group by type.
@@ -790,7 +803,9 @@ async def generate_script(project_id: str, request: GenerateScriptRequest):
 
         idea = meta["idea"]
         target_length, aspect_ratio = _story_settings(meta)
-        script_data = generate_master_script(
+        script_data = await asyncio.to_thread(
+            run_with_progress, project_id, 'script', ['Master script'],
+            generate_master_script,
             idea,
             meta.get('scene_director') or 'default',
             target_length,
@@ -907,7 +922,9 @@ async def generate_scenes_from_script(project_id: str, request: GenerateScenesRe
 
         idea = meta["idea"]
         target_length, aspect_ratio = _story_settings(meta)
-        scene_story = generate_scenes(
+        scene_story = await asyncio.to_thread(
+            run_with_progress, project_id, 'scenes', ['Scenes'],
+            generate_scenes,
             idea, master_script,
             request.director or meta.get('scene_director') or 'default',
             target_length, aspect_ratio,

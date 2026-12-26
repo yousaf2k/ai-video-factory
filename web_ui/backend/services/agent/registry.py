@@ -584,7 +584,7 @@ def tool_generate_scenes(args: dict) -> Any:
 
 # ============================================================== SCENES tools
 
-_SCENE_FIELDS = ("scene_name", "location", "characters", "action", "emotion",
+_SCENE_FIELDS = ("scene_name", "location", "characters", "action", "blocking", "emotion",
                  "narration_text", "dialogue", "scene_duration", "visual_description",
                  "background_prompt")
 
@@ -1235,6 +1235,81 @@ async def tool_generate_thumbnail(args: dict) -> Any:
     item_id = await _gen().generate_thumbnail(
         project_id, force=bool(args.get("force")), is_poster=bool(args.get("is_poster")))
     return {"queued": True, "item_id": item_id}
+
+
+# ============================================================== REVIEW category
+
+_SHOT_LIST = {"type": "array", "items": {"type": "string"}}
+
+
+@tool(
+    "review_shots", "review",
+    "Review rendered shots by LOOKING at their video frames (action, characters, continuity, staging, "
+    "artifacts) and save a report. Covers all shots unless shots/scene_id narrow it. Changes nothing. "
+    "One LLM call per shot, so a whole project can take minutes. Audio is not reviewed.",
+    _obj({
+        "project_id": _s(),
+        "shots": {**_SHOT_LIST, "description": "Shot ids, 1-based numbers or ranges, e.g. ['2', '5-8']; omit for all"},
+        "scene_id": _s("Only the shots of this scene"),
+        "focus": _s("What the user wants checked in particular (optional)"),
+    }, ["project_id"]),
+)
+async def tool_review_shots(args: dict) -> Any:
+    from web_ui.backend.services.agent import shot_review
+    (project_id,) = _require(args, "project_id")
+    report = await shot_review.review_shots(
+        project_id, args.get("shots"), args.get("scene_id"), str(args.get("focus") or "").strip())
+    result = shot_review.compact_report(report)
+    result["next_step"] = (
+        "Present this report to the user and end your turn by asking which shots to fix (prompt update "
+        "and re-render). Do not change or render anything before they answer."
+        if result["shots"] else "Tell the user the reviewed shots look good; there is nothing to fix.")
+    return result
+
+
+@tool(
+    "get_shot_review", "review",
+    "Read a saved shot review again (default: the newest), optionally only for some shots.",
+    _obj({
+        "project_id": _s(), "report_id": _s("From review_shots; omit for the newest"),
+        "shots": {**_SHOT_LIST, "description": "Shot numbers as listed in the report, or ranges; omit for all"},
+    }, ["project_id"]),
+)
+def tool_get_shot_review(args: dict) -> Any:
+    from web_ui.backend.services.agent import shot_review
+    (project_id,) = _require(args, "project_id")
+    report = shot_review.load_report(project_id, args.get("report_id"))
+    only = None
+    if args.get("shots"):
+        listed = [{"id": None}] * report["total_shots"]
+        for entry in report["shots"]:
+            listed[entry["index"] - 1] = entry
+        only = [p + 1 for p in shot_review.parse_shot_refs(args["shots"], listed)]
+    return shot_review.compact_report(report, only)
+
+
+@tool(
+    "fix_reviewed_shots", "review",
+    "Fix shots from a shot review: rewrites their prompts and queues the re-renders. ONLY after the user "
+    "saw the report and agreed. Pass the shots they approved; omit for every shot marked needs_fix.",
+    _obj({
+        "project_id": _s(), "report_id": _s("From review_shots; omit for the newest"),
+        "shots": {**_SHOT_LIST, "description": "Approved shot ids, current 1-based numbers or ranges"},
+        "regenerate": _b("Queue the re-renders (false = only update the prompts)", default=True),
+        "instructions": _s("What the user said about how to fix them (optional)"),
+        "video_workflow": _s("Workflow override"), "resolution": _s("e.g. '480p', '720p'"),
+        "generate_soundfx": _b("Also generate sound FX after the video"),
+    }, ["project_id"]),
+)
+async def tool_fix_reviewed_shots(args: dict) -> Any:
+    from web_ui.backend.services.agent import shot_review
+    (project_id,) = _require(args, "project_id")
+    options = {k: args[k] for k in ("video_workflow", "resolution", "generate_soundfx")
+               if args.get(k) is not None}
+    return await shot_review.fix_shots(
+        project_id, args.get("report_id"), args.get("shots"),
+        regenerate=args.get("regenerate") is not False,
+        instructions=str(args.get("instructions") or "").strip(), render_options=options)
 
 
 # =============================================================== QUEUE category

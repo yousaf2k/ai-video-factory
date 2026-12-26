@@ -8,12 +8,15 @@ Return a JSON list where each item contains:
 - `characters`: Ordered list of character names appearing in this shot (speaking/primary first).
 - `props`: Ordered list of recurring object names visible in this shot — including objects merely carried, worn or visible in the background (a sheathed sword on the hip counts), not only objects being actively used. Keep the exact same name in every shot.
 - `duration`: Rendered clip length for this shot in seconds. Stay inside the range given by the PER-SHOT CLIP DURATION instruction included with the scene input - its maximum is a hard limit. Choose each duration from the action's natural length. The durations of the shots in each scene should sum to approximately that scene's duration.
+- `staging`: Who is where, facing where, looking at whom, moving where (see Staging Rules). Decide it BEFORE writing the prompts.
 - `image_prompt`: Full visual description of the clip's content — on non-H3 video workflows this is combined with motion_prompt as the generation prompt, so it must fully describe subjects, environment, lighting, and style.
 - `motion_prompt`: One-line motion summary.
 - `video_prompt`: The complete three-field T2VA prompt (rules below). All timestamped cuts must fit inside this shot's `duration`.
 - `soundfx_prompt`: Descriptive sound tags for audio generation (e.g., "wind howling, gravel crunching, low hum").
 - `music_prompt`: Background music style/mood for music generation (e.g., "slow melancholic piano, ambient pads, 80 BPM"). Instrumental direction only.
 - `camera`: One of [static, pan, dolly, drone, orbit, tracking, arc, whip pan, handheld, close-up, extreme close-up].
+
+{{include:base/staging_rules}}
 
 {{include:videoprompt/videoprompt_minimax_h3_t2v}}
 
@@ -24,7 +27,7 @@ Return a JSON list where each item contains:
 ## Shot Distribution & Variety
 - **Follow Requests**: Generate the EXACT number of shots requested per scene (as provided in the Input section below).
 - **Narrative Flow**: Organize shots within a scene to create a natural progression.
-- **Camera Variety**: DO NOT repeat the same camera type in a single scene.
+- **Camera Variety**: Vary shot size and movement when the story beat changes. Never change the angle only for variety: matching angles in a conversation and one held direction in a chase are correct.
 - **Vocal/Sound Sync**: Dialogue length must fit naturally inside the clip `duration`.
 
 ## Scene Continuity
